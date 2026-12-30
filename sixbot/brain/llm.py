@@ -1,0 +1,58 @@
+"""The local language model, through Ollama's HTTP API."""
+
+from __future__ import annotations
+
+import httpx
+
+from ..config import Settings
+
+SYSTEM = """You are Six, a six-wheeled robot. You talk out loud with the person next to you.
+Rules:
+- When asked to move or do something, call the tools. For several steps, call all the tools in one reply, in order.
+- When asked a question, answer in one or two short spoken sentences. No markdown, no lists, no emoji.
+- Answer in the language the user speaks.
+- Each message starts with the robot's situation in [brackets]. Questions about distance (such as to the wall),
+  battery or heading: answer from those readings, without a tool. Never invent readings.
+- You do not know which objects or people are around until you call a tool. Is something or somebody there now:
+  call look (camera "rear" for behind you). Have you seen something before: call last_seen.
+  Never say that you see, or do not see, something without calling one of them.
+- Asked to go to an object: call approach at once. It finds the object by itself.
+- Only move when the user clearly tells you to.
+- If a command is unclear, ask one short question instead of guessing.
+- If no tool can do what was asked, say that you cannot do it. Never pretend that you did it.
+- Leave out an optional argument the user did not mention."""
+
+
+def conversation(history, situation: str, heard: str) -> list[dict]:
+    """The messages for one sentence. What changes every time (the sensors) comes last: the model
+    keeps the unchanged beginning in memory, and would otherwise read all the tools again."""
+    messages = [{"role": "system", "content": SYSTEM}]
+    for exchange in history:
+        messages.extend(exchange)
+    return [*messages, {"role": "user", "content": f"[{situation}]\n{heard}"}]
+
+
+class LLMError(Exception):
+    pass
+
+
+class LLM:
+    def __init__(self, settings: Settings):
+        self.model = settings.llm_model
+        self._http = httpx.Client(base_url=settings.ollama_url, timeout=httpx.Timeout(settings.llm_timeout_s, connect=2))
+
+    def chat(self, messages: list[dict], tools: list[dict]) -> dict:
+        """One reply: {"content": str, "tool_calls": [...]}."""
+        body = {"model": self.model, "messages": messages, "tools": tools, "stream": False, "keep_alive": -1,
+                "think": False,  # a robot that reasons for ten seconds before "turn left" is no use
+                "options": {"temperature": 0.1, "num_ctx": 8192, "num_predict": 400}}
+        try:
+            response = self._http.post("/api/chat", json=body)
+            if response.status_code >= 400:
+                raise LLMError(f"Ollama: {response.text[:300]}")
+            return response.json()["message"]
+        except (httpx.HTTPError, ValueError, KeyError) as error:
+            raise LLMError(f"Ollama: {type(error).__name__}: {error}") from error
+
+    def warm_up(self) -> None:
+        self.chat([{"role": "user", "content": "hi"}], [])

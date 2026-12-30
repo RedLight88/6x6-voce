@@ -1,0 +1,54 @@
+"""Sentences the robot says without the LLM."""
+
+TEXTS = {
+    "ok": {"ro": "Bine.", "en": "Okay."},
+    "stopped": {"ro": "M-am oprit.", "en": "Stopped."},
+    "not_heard": {"ro": "Nu am înțeles.", "en": "I didn't catch that."},
+    "no_answer": {"ro": "Nu știu ce să răspund.", "en": "I have no answer for that."},
+    "llm_down": {"ro": "Modelul de limbaj nu răspunde. Știu doar comenzile simple.",
+                 "en": "The language model is not answering. I only know the simple commands."},
+    "robot_down": {"ro": "Nu ajung la robot.", "en": "I can't reach the robot."},
+    "brain_down": {"ro": "Nu ajung la calculator.", "en": "I can't reach my brain."},
+    "vision_down": {"ro": "Recunoașterea video nu răspunde.", "en": "Video recognition is not answering."},
+    "bad_action": {"ro": "Nu pot face asta: {name}.", "en": "I can't do that: {name}."},
+    "obstacle": {"ro": "Ceva e în cale.", "en": "Something is in the way."},
+    "no_distance": {"ro": "Nu merg: senzorul de distanță nu răspunde.",
+                    "en": "I won't drive: the distance sensor is not answering."},
+    "motion_blocked": {"ro": "Nu mă pot mișca: {reason}.", "en": "I can't move: {reason}."},
+    "action_failed": {"ro": "Nu a mers: {name}.", "en": "That didn't work: {name}."},
+    "i_see": {"ro": "Văd: {things}.", "en": "I see: {things}."},
+    "i_see_nothing": {"ro": "Nu recunosc nimic.", "en": "I don't recognise anything."},
+    "found": {"ro": "Am găsit: {target}.", "en": "I found: {target}."},
+    "not_found": {"ro": "Nu am găsit: {target}.", "en": "I did not find: {target}."},
+    "lost": {"ro": "Nu mai văd: {target}.", "en": "I can't see it any more: {target}."},
+    "arrived": {"ro": "Am ajuns lângă {target}.", "en": "I am next to: {target}."},
+    "photo_saved": {"ro": "Am făcut poza.", "en": "Photo taken."},
+    "i_can": {"ro": "Pot să: {things}.", "en": "I can: {things}."},
+    "i_can_nothing": {"ro": "Încă nu pot face nimic: lipsesc funcțiile hardware.",
+                      "en": "I can't do anything yet: the hardware functions are missing."},
+    "never_seen": {"ro": "Nu am văzut niciodată: {target}.", "en": "I have never seen: {target}."},
+    "last_seen": {"ro": "Ultima dată am văzut {target} acum {ago}.", "en": "I last saw {target} {ago} ago."},
+    "status": {"ro": "Stare: {items}.", "en": "Status: {items}."},
+    "seconds": {"ro": "{n} secunde", "en": "{n} seconds"},
+    "minutes": {"ro": "{n} minute", "en": "{n} minutes"},
+    "hours": {"ro": "{n} ore", "en": "{n} hours"},
+}
+
+
+# Targets are English words everywhere (database, detectors); only speech translates them.
+LABELS_RO = {
+    "person": "o persoană", "chair": "un scaun", "table": "o masă", "door": "o ușă", "ball": "o minge",
+    "red ball": "o minge roșie", "bottle": "o sticlă", "cup": "o cană", "backpack": "un rucsac", "bag": "o geantă",
+    "phone": "un telefon", "laptop": "un laptop", "book": "o carte", "box": "o cutie", "dog": "un câine",
+    "cat": "o pisică", "car": "o mașină", "keys": "niște chei", "plant": "o plantă",
+}
+
+
+def label_name(label: str, language: str) -> str:
+    return LABELS_RO.get(label.lower(), label) if language == "ro" else label
+
+
+def text(key: str, language: str, **values) -> str:
+    if "target" in values:
+        values["target"] = label_name(values["target"], language)
+    return TEXTS[key][language].format(**values)
