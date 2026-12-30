@@ -12,7 +12,7 @@ import uvicorn
 from helpers import fast_robot, settings, wait_until
 from sixbot.auth import HEADER
 from sixbot.brain import server as brain_server
-from sixbot.brain.vision import sim_camera
+from sixbot.brain.vision import sim_camera, sim_qr
 from sixbot.robot import server as robot_server
 from sixbot.robot.brain_client import BrainClient
 from sixbot.robot.executor import Executor
@@ -67,8 +67,10 @@ class System:
                            ws_ping_interval=0.3, ws_ping_timeout=0.5)
         self.start_brain()
 
+    qr = staticmethod(sim_qr)
+
     def start_brain(self):
-        app = brain_server.create_app(self.settings, llm=self.llm, stt=FakeSpeech(), vision_function=sim_camera)
+        app = brain_server.create_app(self.settings, llm=self.llm, stt=FakeSpeech(), vision_function=sim_camera, qr_function=self.qr)
         self.brain = serve(app, self.brain_port)
         self.db = app.state.db
         self.http = httpx.Client(base_url=self.settings.brain_url, headers={HEADER: TOKEN}, timeout=10)
@@ -141,6 +143,30 @@ def test_the_llm_searches_and_the_database_remembers(system):
     system.llm.calls = [("last_seen", {"target": "person"})]
     assert "o persoană" in system.say("ai văzut pe cineva?")["say"]
     assert "search_around done (found person)" in system.llm.seen[-1]["content"]
+
+
+def test_picks_up_an_object_by_the_name_people_gave_it(system):
+    system.hw.codes, system.hw.gripper_s = {"BOX-7": (0.1, 0.7)}, 0.1
+    system.http.post("/objects", json={"code": "BOX-7", "name": "cutia cu scule"}).raise_for_status()
+    assert system.http.post("/objects", json={"code": "X", "name": "Cutia cu scule"}).status_code == 409
+    system.llm.calls = [("pick_up", {"target": "cutia cu scule"})]
+    system.say("adu-mi cutia cu scule")
+    assert "cutia cu scule" in system.llm.seen[-1]["content"]
+    wait_until(lambda: "Am ridicat cutia cu scule." in system.said, 10)
+    wait_until(lambda: system.last_action()["result"] == "holding BOX-7")
+    assert system.db.last_seen("cutia cu scule")
+    system.say("lasă-l jos")
+    wait_until(lambda: "Am lăsat jos." in system.said)
+    assert "BOX-7" in system.hw.codes
+
+
+def test_says_so_when_no_qr_reader_is_connected(system):
+    system.shut(system.brain)
+    system.qr = None
+    system.start_brain()
+    system.say("ridică obiectul")
+    wait_until(lambda: "Cititorul de coduri QR nu răspunde." in system.said)
+    wait_until(lambda: system.last_action()["status"] == "failed")
 
 
 def test_a_stop_overtakes_a_slow_llm(system):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import time
 from typing import Annotated, Literal
 
@@ -45,7 +46,7 @@ def search_around(ctx: Context, target: Target = ""):
             continue
         found = ctx.detect(target)
         if found:
-            _face(ctx, found)
+            face(ctx, found)
             ctx.say(ctx.text("found", target=target))
             return f"found {target}"
     if not target:
@@ -54,10 +55,14 @@ def search_around(ctx: Context, target: Target = ""):
     return f"{target} not found"
 
 
-def _face(ctx: Context, found: dict) -> None:
-    off = found["x"] * ctx.settings.camera_fov_deg / 2
-    if abs(off) > 8:
-        ctx.turn_by(off)
+def face(ctx: Context, found: dict, tolerance_deg: float = 8) -> bool:
+    """Turn towards something the camera sees. False if it was already straight ahead."""
+    half = ctx.settings.camera_fov_deg / 2
+    off = math.degrees(math.atan(found["x"] * math.tan(math.radians(half))))
+    if abs(off) <= tolerance_deg:
+        return False
+    ctx.turn_by(off)
+    return True
 
 
 @robot_function(
@@ -77,7 +82,7 @@ def approach(ctx: Context, target: Target):
                 return f"{target} lost"
             continue
         misses = 0
-        _face(ctx, found)
+        face(ctx, found)
         if ctx.drive_distance(0.5, 0.5) == "obstacle":
             # Close to something while facing the target: that is the target.
             ctx.say(ctx.text("arrived", target=target))
@@ -102,7 +107,7 @@ def follow(ctx: Context, target: Target = "person", seconds: Annotated[float, Nu
             ctx.sleep(0.2)
             continue
         misses = 0
-        _face(ctx, found)
+        face(ctx, found)
         ctx.drive_distance(0.4, 0.6)  # an obstacle here is usually the target: wait for it to move
 
 

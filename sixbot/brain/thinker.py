@@ -114,6 +114,10 @@ class Thinker:
         lines = ["Sensors now: " + (", ".join(f"{k}={v}" for k, v in state.items()) or "robot not reachable")]
         if self._labels:
             lines.append(f"The camera can recognise only: {self._labels}. Use exactly these words as a target.")
+        objects = self._db.objects()
+        if objects:
+            lines.append("Objects with a QR code, for pick_up: " + ", ".join(o["name"] for o in objects)
+                         + ". Use exactly one of these names as a target")
         seen = self._db.recent_detections()
         if seen:
             lines.append("Seen in the last 30 seconds: " + ", ".join(d["label"] for d in seen))

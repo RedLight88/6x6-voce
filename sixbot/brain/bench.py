@@ -9,7 +9,8 @@ from ..config import get_settings
 from ..registry import ArgumentError, all_functions
 from .llm import LLM, LLMError, conversation
 
-STATE = "Sensors now: front_cm=84, rear_cm=210, battery_volts=12.9"
+STATE = ("Sensors now: front_cm=84, rear_cm=210, battery_volts=12.9. "
+         "Objects with a QR code, for pick_up: cutia cu scule, trusa medicală. Use exactly one of these names as a target")
 CASES = [  # sentence, expected calls ("a|b" = either is fine), arguments that must match
     ("mergi înainte trei secunde", ["move"], {"direction": "forward", "seconds": 3}),
     ("dă-te puțin mai în spate", ["move|move_distance"], {"direction": "backward"}),
@@ -21,6 +22,9 @@ CASES = [  # sentence, expected calls ("a|b" = either is fine), arguments that m
     ("e cineva în spatele tău?", ["look"], {"camera": "rear"}),
     ("ce vezi în fața ta acum?", ["look"], {}),
     ("ai văzut rucsacul meu?", ["last_seen"], {}),
+    ("adu-mi te rog trusa medicală de jos", ["pick_up"], {"target": "trusa medicală"}),
+    ("ridică cutia cu scule și apoi mergi înapoi un metru", ["pick_up", "move_distance"], {"target": "cutia cu scule"}),
+    ("pune jos ce ai în gripper", ["put_down"], {}),
     ("cât de departe e peretele?", [], {}),
     ("care e capitala Franței?", [], {}),
     ("search around for a person", ["search_around"], {"target": "person"}),

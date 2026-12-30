@@ -20,8 +20,13 @@ dependencies = [
 [project.optional-dependencies]
 mac = ["mlx-whisper>=0.4; sys_platform == 'darwin'"]
 stt = ["faster-whisper>=1.0"]
-voice = ["sounddevice>=0.4", "openwakeword>=0.6", "onnxruntime>=1.17"]
-speech = ["piper-tts>=1.2"]
+# On Linux openwakeword asks for tflite-runtime, which does not exist for new Python versions and is
+# not used here. There it is installed separately: pip install --no-deps openwakeword
+voice = [
+    "sounddevice>=0.4", "onnxruntime>=1.17,<2", "scipy", "scikit-learn", "tqdm", "requests",
+    "openwakeword>=0.6; platform_system != 'Linux'",
+]
+speech = ["piper-tts>=1.9"]
 dev = ["pytest>=8", "pytest-xdist>=3"]
 
 [tool.setuptools.packages.find]

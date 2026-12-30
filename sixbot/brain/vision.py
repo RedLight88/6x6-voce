@@ -1,4 +1,4 @@
-"""The link to the team's video recognition. There is no recognition in this file.
+"""The links to the team's video recognition and QR reader. There is no recognition in this file.
 
 It can be connected in two ways; the rest of the robot does not notice which:
 
@@ -13,12 +13,21 @@ It can be connected in two ways; the rest of the robot does not notice which:
 
 `label` is a lower case English noun. `x` is the centre of the object, from
 -1 (left edge of the picture) to 1 (right edge); `from_box` works it out.
+
+QR codes, for pick_up, come from a second function: SIXBOT_QR_FUNCTION=module:function
+
+       def read_qr(jpeg: bytes) -> list[dict]:
+           return [{"code": "BOX-7", "x": 0.1, "size": 0.05}]
+
+`size` is the side of the code divided by the width of the picture: the robot works out
+the distance from it. `from_corners` gives both x and size.
 """
 
 from __future__ import annotations
 
 import importlib
 import json
+import math
 import threading
 import time
 from typing import Callable
@@ -41,7 +50,7 @@ def from_box(label: str, confidence: float, x1: float, x2: float, width: float) 
 class VisionLink:
     def __init__(self, settings: Settings, db: Database, function: Callable[[bytes], list[dict]] | None = None):
         self._db, self._min, self._wait = db, settings.vision_min_confidence, settings.vision_wait_s
-        self._function = function or _load(settings.vision_function)
+        self._function = function or _load("SIXBOT_VISION_FUNCTION", settings.vision_function)
         self._new_report = threading.Condition()
         self._reports: dict[str, tuple[float, list[dict]]] = {}  # camera -> (when the frame was taken, objects)
         self._saved: dict[tuple[str, str], float] = {}
@@ -97,22 +106,60 @@ class VisionLink:
                 self._db.add_detection(**found, camera=camera, source=source)
 
 
-def _load(path: str) -> Callable[[bytes], list[dict]] | None:
+def from_corners(code: str, corners, width: float) -> dict:
+    """A QR code from its four corners in pixels, in order around the code: [(x, y), ...]."""
+    corners = [(float(x), float(y)) for x, y in corners]
+    sides = [math.dist(corners[i], corners[(i + 1) % 4]) for i in range(4)]
+    # Seen from the side, a code gets narrower but keeps its height: the longer pair tells the distance.
+    size = max(sides[0] + sides[2], sides[1] + sides[3]) / 2 / width
+    return {"code": code, "x": sum(x for x, _ in corners) / 2 / width - 1, "size": size}
+
+
+class QRLink:
+    def __init__(self, settings: Settings, function: Callable[[bytes], list[dict]] | None = None):
+        self._function = function or _load("SIXBOT_QR_FUNCTION", settings.qr_function)
+
+    def read(self, jpeg: bytes) -> list[dict]:
+        if self._function is None:
+            raise VisionError("no QR reader is connected: set SIXBOT_QR_FUNCTION")
+        try:
+            return [self._clean(c) for c in self._function(jpeg)]
+        except Exception as error:
+            raise VisionError(f"QR reader failed: {type(error).__name__}: {error}") from error
+
+    @staticmethod
+    def _clean(found: dict) -> dict:
+        code, x, size = str(found["code"]).strip(), float(found["x"]), float(found["size"])
+        # A wrong size is a wrong distance, and the robot would drive by it.
+        if not code or not math.isfinite(x) or not 0 < size <= 1:
+            raise ValueError(f"unusable QR code: {found}")
+        return {"code": code, "x": max(-1.0, min(1.0, x)), "size": size}
+
+
+def _load(setting: str, path: str) -> Callable[[bytes], list[dict]] | None:
     if not path:
         return None
     module, _, name = path.partition(":")
     try:
         return getattr(importlib.import_module(module), name)
     except (ImportError, AttributeError, ValueError) as error:
-        raise SystemExit(f"SIXBOT_VISION_FUNCTION={path}: {error}. Expected module:function.") from error
+        raise SystemExit(f"{setting}={path}: {error}. Expected module:function.") from error
 
 
 def sim_camera(jpeg: bytes) -> list[dict]:
     """For the simulated robot: reads the note its camera hides in every picture."""
+    return [{**found, "confidence": 1.0} for found in _sim_note(jpeg).get("objects", [])]
+
+
+def sim_qr(jpeg: bytes) -> list[dict]:
+    return _sim_note(jpeg).get("codes", [])
+
+
+def _sim_note(jpeg: bytes) -> dict:
     from ..robot.sim import SIM_MARK
 
     start = jpeg.find(SIM_MARK)
     if start < 0:
-        return []
+        return {}
     size = int.from_bytes(jpeg[start - 2:start], "big") - 2
-    return [{**found, "confidence": 1.0} for found in json.loads(jpeg[start + len(SIM_MARK):start + size])]
+    return json.loads(jpeg[start + len(SIM_MARK):start + size])

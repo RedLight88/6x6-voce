@@ -41,7 +41,8 @@ def brain(args) -> None:
 
     settings = get_settings()
     if args.sim:
-        settings = settings.model_copy(update={"vision_function": "sixbot.brain.vision:sim_camera"})
+        settings = settings.model_copy(update={"vision_function": "sixbot.brain.vision:sim_camera",
+                                               "qr_function": "sixbot.brain.vision:sim_qr"})
     check_exposure(settings.brain_host, settings.token)
     uvicorn.run(create_app(settings), host=settings.brain_host, port=settings.brain_port, log_level="warning")
 

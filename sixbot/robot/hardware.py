@@ -17,6 +17,7 @@ from __future__ import annotations
 from typing import Literal
 
 Direction = Literal["forward", "backward"]
+GripperState = Literal["empty", "holding", "moving"]
 
 
 class Hardware:
@@ -60,10 +61,32 @@ class Hardware:
     # ------------------------------------------------------- camera, extras
 
     def camera_jpeg(self, camera: Literal["front", "rear"]) -> bytes:
-        """One current frame as JPEG, about 640x480. Raise an exception if the camera fails."""
+        """One current frame as JPEG. Raise an exception if the camera fails.
+
+        Agree on the size with whoever reads the QR codes: in small pictures they can be read only from very near.
+        """
         raise NotImplementedError
 
     def set_lights(self, on: bool) -> None:
+        raise NotImplementedError
+
+    # ------------------------------------------------------------ gripper
+    # Whatever lifts the object: claw, arm or fork.
+
+    def gripper_move(self, action: Literal["grab", "release"]) -> None:
+        """Start the whole movement and return at once.
+
+        grab: close on the object in front, then lift it. release: lower it, then let go.
+        """
+        raise NotImplementedError
+
+    def gripper_state(self) -> GripperState:
+        """"moving" until the movement ends, then "holding" only if there really is something in
+        the gripper (switch, motor current), otherwise "empty"."""
+        raise NotImplementedError
+
+    def gripper_stop(self) -> None:
+        """Freeze where it is, without dropping the object. Also called when nothing is moving."""
         raise NotImplementedError
 
     def close(self) -> None:
@@ -98,6 +121,7 @@ def snapshot(hardware: Hardware) -> dict:
     read("heading_deg", "heading_deg")
     read("battery", "battery")
     read("motion_blocked_by", "motion_block")
+    read("gripper", "gripper_state")
     battery = readings.pop("battery", None) or {}
     readings.update({f"battery_{key}": round(value, 1) for key, value in battery.items()})
     return readings

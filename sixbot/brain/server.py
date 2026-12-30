@@ -20,7 +20,7 @@ from .llm import LLM, LLMError
 from .robot_link import RobotLink
 from .stt import BadAudio, SpeechToText
 from .thinker import Thinker
-from .vision import VisionError, VisionLink
+from .vision import QRLink, VisionError, VisionLink
 
 log = logging.getLogger("sixbot.brain")
 Camera = Literal["front", "rear"]
@@ -35,6 +35,11 @@ class Phrase(BaseModel):
     phrase: str = Field(max_length=200)
     function: str
     args: dict = {}
+
+
+class ObjectName(BaseModel):
+    code: str = Field(min_length=1, max_length=500)
+    name: str = Field(min_length=1, max_length=60)
 
 
 class Switch(BaseModel):
@@ -56,13 +61,13 @@ class Report(BaseModel):
     source: str = Field("detector", max_length=60)
 
 
-def create_app(settings: Settings, *, llm=None, stt=None, vision_function=None) -> FastAPI:
+def create_app(settings: Settings, *, llm=None, stt=None, vision_function=None, qr_function=None) -> FastAPI:
     db = Database(settings.data_dir / "sixbot.db")
     db.sync_functions(all_functions())
     db.prune_telemetry()
     robot = RobotLink(settings, db)
     llm = llm or LLM(settings)
-    vision = VisionLink(settings, db, vision_function)
+    vision, qr = VisionLink(settings, db, vision_function), QRLink(settings, qr_function)
     thinker = Thinker(settings, db, robot, llm)
     speech = {"stt": stt}
 
@@ -131,6 +136,40 @@ def create_app(settings: Settings, *, llm=None, stt=None, vision_function=None) 
         except VisionError as error:
             log.error("%s", error)
             raise HTTPException(502, str(error)) from error
+
+    @app.post("/vision/codes", dependencies=private)
+    def codes(image: Image, camera: Annotated[Camera, Form()] = "front"):
+        """QR codes in the picture, with the names people gave them."""
+        try:
+            found = qr.read(image.file.read())
+        except VisionError as error:
+            log.error("%s", error)
+            raise HTTPException(502, str(error)) from error
+        names = {o["code"]: o["name"] for o in db.objects()}
+        for code in found:
+            code["name"] = names.get(code["code"])
+            if code["name"]:
+                db.add_detection(label=code["name"], confidence=1, x=code["x"], camera=camera, source="qr")
+        return {"codes": found}
+
+    @app.get("/objects", dependencies=private)
+    def objects():
+        return db.objects()
+
+    @app.post("/objects", dependencies=private)
+    def name_object(body: ObjectName):
+        """Give the object with this QR code a name that people can say."""
+        try:
+            db.name_object(body.code, body.name)
+        except ValueError as error:
+            raise HTTPException(409, str(error)) from error
+        return {"ok": True}
+
+    @app.delete("/objects", dependencies=private)
+    def forget_object(code: str):
+        if not db.forget_object(code):
+            raise HTTPException(404, "no such code")
+        return {"ok": True}
 
     @app.post("/detections", dependencies=private)
     def report(body: Report):

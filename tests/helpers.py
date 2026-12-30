@@ -1,5 +1,6 @@
 import time
 
+from sixbot.brain.vision import sim_qr
 from sixbot.config import Settings
 from sixbot.robot.executor import Executor
 from sixbot.robot.sim import SimHardware
@@ -12,7 +13,7 @@ def settings(**changes) -> Settings:
 
 def fast_robot(**changes) -> SimHardware:
     """Two metres and 360 degrees a second, so the tests do not wait for wheels."""
-    return SimHardware(**({"speed_mps": 2.0, "turn_dps": 360, "objects": {}} | changes))
+    return SimHardware(**({"speed_mps": 2.0, "turn_dps": 360, "objects": {}, "codes": {}} | changes))
 
 
 def wait_until(condition, seconds: float = 5):
@@ -25,8 +26,11 @@ def wait_until(condition, seconds: float = 5):
 
 
 class FakeBrain:
-    def __init__(self, see=lambda jpeg, camera: []):
-        self.see = see
+    def __init__(self, see=lambda jpeg, camera: [], names=None):
+        self.see, self.names = see, names or {}
+
+    def read_codes(self, jpeg, camera):
+        return [{"name": self.names.get(c["code"]), **c} for c in sim_qr(jpeg)]
 
     def save_photo(self, jpeg, camera):
         return "photos/x.jpg"

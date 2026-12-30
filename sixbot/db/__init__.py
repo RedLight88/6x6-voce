@@ -162,6 +162,23 @@ class Database:
         return self._rows("SELECT *, MAX(at) AS newest FROM detections WHERE at > ? GROUP BY label "
                           "ORDER BY newest DESC LIMIT ?", (time.time() - seconds, limit))
 
+    def name_object(self, code: str, name: str) -> None:
+        """Raises ValueError if another code already has that name."""
+        key = normalize(name)
+        if not key:
+            raise ValueError("empty name")
+        try:
+            self._write("INSERT INTO objects VALUES (?, ?, ?) ON CONFLICT(code) DO UPDATE SET "
+                        "name = excluded.name, name_key = excluded.name_key", (code, name.strip(), key))
+        except sqlite3.IntegrityError:
+            raise ValueError(f"another code is already called {name!r}") from None
+
+    def forget_object(self, code: str) -> bool:
+        return self._write("DELETE FROM objects WHERE code = ?", (code,)) > 0
+
+    def objects(self) -> list[dict]:
+        return self._rows("SELECT code, name FROM objects ORDER BY name")
+
     def add_photo(self, camera: str, path: str) -> None:
         self._write("INSERT INTO photos (at, camera, path) VALUES (?, ?, ?)", (time.time(), camera, path))
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import httpx
 
 from ..config import Settings
@@ -11,12 +13,13 @@ Rules:
 - When asked to move or do something, call the tools. For several steps, call all the tools in one reply, in order.
 - When asked a question, answer in one or two short spoken sentences. No markdown, no lists, no emoji.
 - Answer in the language the user speaks.
-- Each message starts with the robot's situation in [brackets]. Questions about distance (such as to the wall),
+- After the user's words comes a <situation> block that the user does not see: never repeat it. Questions about distance (such as to the wall),
   battery or heading: answer from those readings, without a tool. Never invent readings.
 - You do not know which objects or people are around until you call a tool. Is something or somebody there now:
   call look (camera "rear" for behind you). Have you seen something before: call last_seen.
   Never say that you see, or do not see, something without calling one of them.
 - Asked to go to an object: call approach at once. It finds the object by itself.
+- Asked to lift, take, fetch or bring an object: call pick_up at once, not approach. It also drives there by itself.
 - Only move when the user clearly tells you to.
 - If a command is unclear, ask one short question instead of guessing.
 - If no tool can do what was asked, say that you cannot do it. Never pretend that you did it.
@@ -29,7 +32,7 @@ def conversation(history, situation: str, heard: str) -> list[dict]:
     messages = [{"role": "system", "content": SYSTEM}]
     for exchange in history:
         messages.extend(exchange)
-    return [*messages, {"role": "user", "content": f"[{situation}]\n{heard}"}]
+    return [*messages, {"role": "user", "content": f"{heard}\n\n<situation>{situation}</situation>"}]
 
 
 class LLMError(Exception):
@@ -50,7 +53,10 @@ class LLM:
             response = self._http.post("/api/chat", json=body)
             if response.status_code >= 400:
                 raise LLMError(f"Ollama: {response.text[:300]}")
-            return response.json()["message"]
+            message = response.json()["message"]
+            # A model that repeats the block anyway must not have it read out loud.
+            message["content"] = re.sub(r"(?s)<situation>.*?(</situation>|$)", "", message.get("content") or "").strip()
+            return message
         except (httpx.HTTPError, ValueError, KeyError) as error:
             raise LLMError(f"Ollama: {type(error).__name__}: {error}") from error
 

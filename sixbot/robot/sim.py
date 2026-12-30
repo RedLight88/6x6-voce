@@ -26,11 +26,18 @@ SIM_MARK = b"sixbot-sim:"
 
 class SimHardware(Hardware):
     def __init__(self, room_m: float = 6.0, speed_mps: float = 0.6, turn_dps: float = 90,
-                 objects: dict[str, tuple[float, float]] | None = None, fov_deg: float = 66):
-        """`objects` are at (x, y) metres from the middle; the robot starts there, facing +y."""
+                 objects: dict[str, tuple[float, float]] | None = None, fov_deg: float = 66,
+                 codes: dict[str, tuple[float, float]] | None = None, qr_size_cm: float = 8):
+        """`objects` and `codes` (things with that QR code on them) are at (x, y) metres from the
+        middle; the robot starts there, facing +y."""
         self.half = room_m / 2
         self.speed_mps, self.turn_dps, self.fov = speed_mps, turn_dps, fov_deg
         self.objects = dict(objects if objects is not None else {"person": (-1.8, -1.2), "chair": (2.0, 1.0)})
+        self.codes = dict(codes if codes is not None else {"SIXBOT-1": (1.0, -1.0)})
+        self.qr_size, self.qr_range = qr_size_cm / 100, 2.0  # metres from which a code can be read
+        self.holding: str | None = None
+        self._gripper_action, self._gripper_done = "", 0.0
+        self.gripper_s = 0.5  # how long a movement takes
         self.x = self.y = self.heading = 0.0
         self.left_m = self.right_m = 0.0
         self.left = self.right = 0.0
@@ -68,7 +75,7 @@ class SimHardware(Hardware):
             sin, cos = math.sin(math.radians(bearing)), math.cos(math.radians(bearing))
             nearest = min((self.half - math.copysign(1, d) * p) / abs(d)
                           for p, d in ((self.x, sin), (self.y, cos)) if abs(d) > 1e-6)
-            for ox, oy in self.objects.values():
+            for ox, oy in [*self.objects.values(), *self.codes.values()]:
                 along = (ox - self.x) * sin + (oy - self.y) * cos
                 aside = abs((ox - self.x) * cos - (oy - self.y) * sin)
                 if along > 0 and aside < 0.3:
@@ -98,8 +105,49 @@ class SimHardware(Hardware):
                 off = (bearing - facing + 180) % 360 - 180
                 if abs(off) < self.fov / 2:
                     seen.append({"label": label, "x": round(off / (self.fov / 2), 2)})
-        comment = SIM_MARK + json.dumps(seen).encode()
+            note = {"objects": seen, "codes": self._visible_codes(facing)}
+        comment = SIM_MARK + json.dumps(note).encode()
         return GREY_JPEG[:2] + b"\xff\xfe" + (len(comment) + 2).to_bytes(2, "big") + comment + GREY_JPEG[2:]
+
+    def _visible_codes(self, facing: float) -> list[dict]:
+        sin, cos = math.sin(math.radians(facing)), math.cos(math.radians(facing))
+        width_at_1m, codes = 2 * math.tan(math.radians(self.fov / 2)), []
+        for code, (cx, cy) in self.codes.items():
+            along = (cx - self.x) * sin + (cy - self.y) * cos
+            aside = (cx - self.x) * cos - (cy - self.y) * sin
+            if 0.05 < along < self.qr_range:
+                x = aside / along / (width_at_1m / 2)
+                if abs(x) < 0.95:  # the whole code has to be in the picture
+                    codes.append({"code": code, "x": x, "size": min(1.0, self.qr_size / along / width_at_1m)})
+        return codes
+
+    def gripper_move(self, action):
+        with self._lock:
+            self._gripper_action, self._gripper_done = action, time.monotonic() + self.gripper_s
+
+    def gripper_state(self):
+        with self._lock:
+            if self._gripper_action:
+                if time.monotonic() < self._gripper_done:
+                    return "moving"
+                action, self._gripper_action = self._gripper_action, ""
+                sin, cos = math.sin(math.radians(self.heading)), math.cos(math.radians(self.heading))
+                if action == "grab":
+                    for code, (cx, cy) in self.codes.items():
+                        along = (cx - self.x) * sin + (cy - self.y) * cos
+                        aside = abs((cx - self.x) * cos - (cy - self.y) * sin)
+                        if 0 < along < 0.25 and aside < 0.05:
+                            self.holding = code
+                            del self.codes[code]
+                            break
+                elif self.holding:
+                    self.codes[self.holding] = (self.x + 0.2 * sin, self.y + 0.2 * cos)
+                    self.holding = None
+            return "holding" if self.holding else "empty"
+
+    def gripper_stop(self):
+        with self._lock:
+            self._gripper_action = ""
 
     def set_lights(self, on):
         self.lights = on

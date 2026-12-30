@@ -66,6 +66,13 @@ CREATE TABLE IF NOT EXISTS detections (
 );
 CREATE INDEX IF NOT EXISTS detections_by_label ON detections(label, at);
 
+-- What the QR codes are stuck on. The name is what people say: "cutia cu scule".
+CREATE TABLE IF NOT EXISTS objects (
+    code      TEXT PRIMARY KEY,              -- the exact text inside the QR code
+    name      TEXT NOT NULL,
+    name_key  TEXT NOT NULL UNIQUE           -- lower case, no diacritics
+);
+
 CREATE TABLE IF NOT EXISTS photos (
     id        INTEGER PRIMARY KEY,
     at        REAL NOT NULL,

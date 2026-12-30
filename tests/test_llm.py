@@ -1,0 +1,31 @@
+import httpx
+import pytest
+
+from helpers import settings
+from sixbot.brain.llm import LLM, LLMError, conversation
+
+
+def llm(handler):
+    model = LLM(settings())
+    model._http = httpx.Client(base_url="http://ollama", transport=httpx.MockTransport(handler))
+    return model
+
+
+@pytest.mark.parametrize("content, said", [
+    ("<situation>front_cm=84</situation>\nBine.", "Bine."), ("<situation>front_cm=84", ""),
+    ("Bine.", "Bine."), (None, "")])
+def test_the_situation_is_never_read_out_loud(content, said):
+    reply = llm(lambda request: httpx.Response(200, json={"message": {"content": content}})).chat([], [])
+    assert reply["content"] == said
+
+
+def test_what_changes_comes_last():
+    first, second = conversation([], "front_cm=84", "salut"), conversation([], "front_cm=12", "stânga")
+    assert first[0] == second[0] and "front_cm" not in first[0]["content"]
+    assert first[-1]["content"].startswith("salut") and "front_cm=84" in first[-1]["content"]
+
+
+@pytest.mark.parametrize("response", [httpx.Response(404, text="no such model"), httpx.Response(200, text="?")])
+def test_errors_are_llm_errors(response):
+    with pytest.raises(LLMError):
+        llm(lambda request: response).chat([], [])

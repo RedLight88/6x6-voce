@@ -13,7 +13,7 @@ from typing import Callable
 from ..config import Settings
 from ..registry import ArgumentError, all_functions
 from ..texts import text
-from .context import Blocked, BrainError, Cancelled, Context, Motors, TimedOut
+from .context import Blocked, BrainError, Cancelled, Context, Failed, Motors, TimedOut
 from .hardware import Hardware, missing_methods
 
 log = logging.getLogger("sixbot.robot")
@@ -198,15 +198,18 @@ class _Run:
         except Blocked as reason:
             self._say(context, str(reason))
             self._finish(action, "blocked", error=str(reason))
+        except Failed as reason:
+            self._say(context, str(reason))
+            self._finish(action, "failed", error=str(reason))
         except BrainError as error:
-            self._say(context, text("vision_down", language))
+            self._say(context, text(error.key, language))
             self._finish(action, "failed", error=str(error))
         except Exception as error:
             log.exception("%s failed", name)
             self._say(context, text("action_failed", language, name=name))
             self._finish(action, "failed", error=f"{type(error).__name__}: {error}")
         finally:
-            context.halt()
+            ex.motors.release(context)
             context.cancel()  # a thread the function left behind can do nothing more
         return False
 

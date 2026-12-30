@@ -2,8 +2,9 @@
 
 | Echipa | Fișierul | Ce scrie |
 |---|---|---|
-| Hardware | [`sixbot/robot/real.py`](../sixbot/robot/real.py) | 8 metode: motoare, senzori, cameră, lumini |
+| Hardware | [`sixbot/robot/real.py`](../sixbot/robot/real.py) | 11 metode: motoare, senzori, cameră, lumini, prindere |
 | Video | propriul modul | o funcție Python sau un `POST /detections` |
+| Andrei | propriul modul | funcția care citește codurile QR |
 | Oricine | [`sixbot/functions/`](../sixbot/functions/) | funcții noi, o singură declarație |
 
 Funcțiile robotului (`move`, `search_around`...) sunt deja scrise peste aceste metode. Nu trebuie refăcute.
@@ -19,17 +20,65 @@ Completați clasa `RealHardware`. Descrierea exactă a fiecărei metode e în [`
 | `distance_cm(direction)` | centimetri liberi în `"forward"` / `"backward"` | `move`, `move_distance`, `explore`, `approach`, `follow` |
 | `camera_jpeg(camera)` | un cadru JPEG de la `"front"` / `"rear"` | tot ce ține de video |
 | `set_lights(on)` | – | `lights` |
+| `gripper_move(action)` | – (`"grab"` prinde și ridică, `"release"` coboară și dă drumul) | `pick_up`, `put_down` |
+| `gripper_state()` | `"moving"`, `"holding"` sau `"empty"` | `pick_up`, `put_down` |
+| `gripper_stop()` | – (îngheață pe loc) | `pick_up`, `put_down` |
 | `heading_deg()` | 0–360, crește spre dreapta | opțional: fără ea virajele sunt cronometrate |
 | `odometry_m()` | metri rulați pe stânga și pe dreapta | opțional: fără ea distanțele sunt cronometrate |
 | `battery()` | `{"volts": 12.9, "amps": 3.1}` | opțional |
 
 Le puteți scrie pe rând. O funcție pornește singură când are toate metodele de care are nevoie, iar până atunci LLM-ul nici nu află de ea. Verificați cu `python -m sixbot functions`.
 
-Trei reguli:
+Patru reguli:
 
 - **Un senzor fără citire validă întoarce `None`**, nu ultima valoare. La `None`, robotul nu pornește.
 - **`motion_block()` trebuie să știe** de E-STOP (D48), de armare (SWA) și de modul manual al telecomenzii (SWB). Altfel vocea și telecomanda se bat pe motoare.
 - **Arduino oprește singur roțile** dacă nu primește nicio comandă 0,5 s. Dacă Raspberry Pi se blochează, nimeni altcineva nu le mai poate opri în afară de butonul roșu.
+- **`gripper_stop()` nu dă drumul obiectului.** Se cheamă la fiecare „stop” și după fiecare funcție, și când nu se mișcă nimic.
+
+## Ridicarea obiectelor cu cod QR
+
+`pick_up` face tot drumul: se rotește până vede codul, se apropie, se aliniază, prinde și ridică. Citirea codului o face Andrei.
+
+**1. Andrei: o funcție Python**, pe Mac, care primește un cadru și întoarce codurile din el:
+
+```python
+# our_qr.py
+from sixbot.brain.vision import from_corners
+
+def read_qr(jpeg: bytes) -> list[dict]:
+    # ... cititorul lui Andrei: textul și cele 4 colțuri, în pixeli ...
+    return [from_corners("BOX-7", [(300, 100), (340, 100), (340, 140), (300, 140)], width=640)]
+```
+
+În `.env` pe Mac: `SIXBOT_QR_FUNCTION=our_qr:read_qr`. Fără coduri în cadru, întoarce lista goală.
+
+Fără `from_corners`, întoarce direct `{"code": "BOX-7", "x": 0.1, "size": 0.05}`: `x` ca la video, iar `size` e latura codului împărțită la lățimea imaginii. Din `size` se calculează distanța, deci trebuie să fie corect.
+
+**2. Dați nume codurilor**, ca să le puteți spune cu vocea. Din `http://ADRESA-MAC:8000/docs`, la `POST /objects`:
+
+```json
+{"code": "BOX-7", "name": "cutia cu scule"}
+```
+
+`code` este exact textul din codul QR. Apoi merge „ridică cutia cu scule”. „Ridică obiectul” ia codul cel mai apropiat pe care îl vede.
+
+**3. Măsurați pe robotul real** și puneți în `.env` pe robot:
+
+| Setare | Ce măsurați | Acum |
+|---|---|---|
+| `SIXBOT_QR_SIZE_CM` | latura codului tipărit, fără marginea albă | 8 |
+| `SIXBOT_GRAB_CM` | distanța cameră–cod la care se poate închide prinderea | 20 |
+| `SIXBOT_CAMERA_FOV_DEG` | unghiul orizontal al camerei | 66 |
+| `SIXBOT_CREEP_STOP_CM` | cât de aproape are voie la final, după senzorul de distanță | 8 |
+
+Distanța se calculează din cât de mare se vede codul, deci **toate codurile trebuie tipărite la aceeași mărime**.
+
+**4. Stabiliți cu Andrei rezoluția camerei** și mărimea codului: `pick_up` găsește doar ce poate citi funcția lui.
+
+Pe ultimii centimetri robotul are voie mai aproape decât `SIXBOT_STOP_CM`, dar numai încet și câte 15 cm, cu verificare după fiecare pas. Dacă prinderea se închide și nu ține nimic, spune că nu a reușit și anulează restul comenzii.
+
+**Limite:** codul trebuie să fie spre cameră și cam drept în fața prinderii. Robotul nu ocolește obiectul ca să-i caute codul și nu reglează înălțimea.
 
 ## Recunoașterea video
 
@@ -91,8 +140,10 @@ Ce primiți în `ctx`:
 | `ctx.drive_for(stânga, dreapta, secunde)` | merge; întoarce `"done"` sau `"obstacle"` |
 | `ctx.drive_distance(metri)`, `ctx.turn_by(grade)` | distanță, viraj (plus = dreapta) |
 | `ctx.see()`, `ctx.detect("person")` | ce vede camera |
+| `ctx.see_codes()` | codurile QR din cadru, cu distanța |
+| `ctx.grip("grab")` | prinde sau dă drumul; întoarce `"holding"` sau `"empty"` |
 | `ctx.say(text)`, `ctx.sleep(secunde)` | vorbește, așteaptă |
-| `ctx.hw` | metodele hardware, fără `set_motors` |
+| `ctx.hw` | metodele hardware, fără cele care mișcă ceva |
 
 Folosiți `ctx.sleep`, niciodată `time.sleep`: altfel funcția nu aude „stop” (roțile se opresc oricum).
 
@@ -109,6 +160,8 @@ Folosiți `ctx.sleep`, niciodată `time.sleep`: altfel funcția nu aude „stop�
 | `search_around` | `target` (opțional) |
 | `approach` | `target` |
 | `follow` | `target`, `seconds` 5–300 |
+| `pick_up` | `target`: numele obiectului (opțional) |
+| `put_down` | – |
 | `lights` | `on` |
 | `say`, `report_status` | `sentence` / – |
 | `last_seen`, `list_abilities` | `target` / – (rulează pe Mac, din baza de date) |
@@ -117,7 +170,7 @@ Folosiți `ctx.sleep`, niciodată `time.sleep`: altfel funcția nu aude „stop�
 
 | Situație | Ce se întâmplă |
 |---|---|
-| „stop”, „stai”, „oprește-te” | roțile se opresc fără să aștepte LLM-ul, restul listei se anulează |
+| „stop”, „stai”, „oprește-te” | roțile și prinderea se opresc fără să aștepte LLM-ul, restul listei se anulează |
 | cuvântul de trezire | la fel |
 | obstacol mai aproape de `SIXBOT_STOP_CM` | se oprește, spune, anulează restul |
 | senzor de distanță fără citire | nu merge |
@@ -138,6 +191,7 @@ Un fișier SQLite pe Mac, `data/sixbot.db`. Schema: [`schema.sql`](../sixbot/db/
 | `phrases` | fraze care sar peste LLM; adăugați cu `POST /phrases` |
 | `commands`, `actions` | ce s-a auzit, ce s-a apelat, cum s-a terminat |
 | `detections`, `photos` | ce a văzut și când |
+| `objects` | numele obiectelor cu cod QR |
 | `telemetry`, `events` | senzori la 10 s (păstrați 14 zile), obstacole, conexiuni pierdute |
 | `meta` | intern: până unde s-au citit evenimentele robotului |
 

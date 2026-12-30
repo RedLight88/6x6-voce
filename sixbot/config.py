@@ -36,6 +36,12 @@ class Settings(BaseSettings):
     meters_per_second: float = 0.4                # at max_power
     camera_fov_deg: float = 66
 
+    # --- robot: picking up. Measure these on the real robot.
+    qr_size_cm: float = Field(8, gt=0)            # side of the printed QR code; its size in the picture gives the distance
+    grab_cm: float = Field(20, gt=0)              # distance from the camera to the code at which the gripper can close
+    creep_stop_cm: float = 8                      # replaces stop_cm for the last slow steps towards the object
+    creep_power: float = Field(0.4, gt=0, le=1)   # share of max_power for those steps
+
     telemetry_every_s: float = 10
     piper_voice: str = ""                         # path of a Piper .onnx voice; empty = print only
 
@@ -55,6 +61,9 @@ class Settings(BaseSettings):
     vision_labels: str = ""                       # what it can recognise: "person, chair, red ball"; told to the LLM
     vision_min_confidence: float = 0.5
     vision_wait_s: float = 2                      # how long to wait for a report about a new frame
+
+    # --- brain: reading QR codes, for pick_up; see QRLink in brain/vision.py
+    qr_function: str = ""                         # "module:function"
 
     # --- brain: speech to text
     stt_backend: Literal["auto", "mlx", "faster-whisper"] = "auto"

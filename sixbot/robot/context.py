@@ -7,6 +7,7 @@ reach the motors any other way.
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import time
 from typing import Callable
@@ -27,8 +28,16 @@ class TimedOut(Exception):
     """The function ran longer than its max_seconds."""
 
 
+class Failed(Exception):
+    """The function could not do its job. The robot says the message, and drops what comes after."""
+
+
 class BrainError(Exception):
-    """The Mac did not answer a question about a picture."""
+    """The Mac did not answer a question about a picture. `key` names the sentence to say."""
+
+    def __init__(self, message: str, key: str = "vision_down"):
+        super().__init__(message)
+        self.key = key
 
 
 class Blocked(Exception):
@@ -36,7 +45,7 @@ class Blocked(Exception):
 
 
 class Motors:
-    """The only owner of `set_motors`.
+    """The only owner of `set_motors` and `gripper_move`.
 
     A run may drive only while its token is the current one. `stop` replaces the
     token under the same lock, so a late command from an old run cannot restart
@@ -46,6 +55,7 @@ class Motors:
     def __init__(self, hardware: Hardware, timeout_s: float, on_timeout: Callable[[], None]):
         self._hardware, self._timeout, self._on_timeout = hardware, timeout_s, on_timeout
         self._enabled = has_method(hardware, "set_motors")
+        self._gripper = has_method(hardware, "gripper_stop")
         self._lock = threading.Lock()
         self._token: object | None = None
         self._moving, self._last = False, 0.0
@@ -56,6 +66,11 @@ class Motors:
         with self._lock:
             self._token = token
             self._halt()
+            if self._gripper:
+                try:
+                    self._hardware.gripper_stop()
+                except Exception:
+                    log.exception("the gripper did not take the stop command")
 
     def stop(self) -> None:
         self.take(None)
@@ -72,6 +87,19 @@ class Motors:
             self._last, self._moving = time.monotonic(), True
             self._hardware.set_motors(max(-1.0, min(1.0, left)), max(-1.0, min(1.0, right)))
             self._moving = bool(left or right)
+
+    def grip(self, token: object, action: str) -> None:
+        with self._lock:
+            if token is not self._token:
+                raise Cancelled
+            self._hardware.gripper_move(action)
+
+    def release(self, token: object) -> None:
+        """The run is over: everything it moved stands still, and it cannot move anything again."""
+        with self._lock:
+            current = token is self._token
+        if current:
+            self.stop()
 
     def _halt(self) -> None:
         """Never raises. If the hardware refuses, the watchdog keeps trying."""
@@ -99,14 +127,16 @@ class Motors:
 
 
 class Sensors:
-    """The hardware without `set_motors`, so a function cannot go around the safety checks."""
+    """The hardware without what moves, so a function cannot go around the safety checks."""
+
+    MOVING = {"set_motors": "ctx.drive_for / ctx.drive_distance / ctx.turn_by", "gripper_move": "ctx.grip"}
 
     def __init__(self, hardware: Hardware):
         self._hardware = hardware
 
     def __getattr__(self, name: str):
-        if name == "set_motors":
-            raise AttributeError("use ctx.drive_for / ctx.drive_distance / ctx.turn_by, not set_motors")
+        if name in self.MOVING:
+            raise AttributeError(f"use {self.MOVING[name]}, not {name}")
         return getattr(self._hardware, name)
 
 
@@ -143,7 +173,7 @@ class Context:
     # ------------------------------------------------------------ driving
 
     def drive_for(self, left: float, right: float, seconds: float,
-                  until: Callable[[], bool] | None = None) -> str:
+                  until: Callable[[], bool] | None = None, *, _stop_cm: float | None = None) -> str:
         """Drive for some time. Returns "done", or "obstacle" if something came too close.
 
         left and right are -1..1 of the allowed maximum power, not of the motors' power.
@@ -158,7 +188,7 @@ class Context:
                 reason = self._hardware.motion_block()
                 if reason:
                     raise Blocked(self.text("motion_blocked", reason=reason))
-                if not self._way_is_clear(left, right):
+                if not self._way_is_clear(left, right, _stop_cm or self.settings.stop_cm):
                     self._emit("obstacle", state={"left": left, "right": right})
                     return "obstacle"
                 self._motors.drive(self, left, right)
@@ -171,7 +201,7 @@ class Context:
         """Wheels to zero, without ending the run."""
         self._motors.halt(self)
 
-    def _way_is_clear(self, left: float, right: float) -> bool:
+    def _way_is_clear(self, left: float, right: float, stop_cm: float) -> bool:
         if left + right == 0 or left * right < 0:
             return True  # turning on the spot
         distance = self._hardware.distance_cm("forward" if left + right > 0 else "backward")
@@ -179,15 +209,15 @@ class Context:
             if self.settings.allow_blind_driving:
                 return True
             raise Blocked(self.text("no_distance"))
-        return distance > self.settings.stop_cm
+        return distance > stop_cm
 
-    def drive_distance(self, meters: float, power: float = 1.0) -> str:
+    def drive_distance(self, meters: float, power: float = 1.0, *, _stop_cm: float | None = None) -> str:
         """Straight on for a distance (negative = backward). Same results as drive_for."""
         sign = 1 if meters > 0 else -1
         start = self._odometry()
         expected = abs(meters) / (self.settings.meters_per_second * power)
         if start is None:
-            return self.drive_for(sign * power, sign * power, expected)
+            return self.drive_for(sign * power, sign * power, expected, _stop_cm=_stop_cm)
 
         def arrived() -> bool:
             now = self._odometry()
@@ -196,7 +226,12 @@ class Context:
             return sum(abs(a - b) for a, b in zip(now, start)) / 2 >= abs(meters)
 
         # Three times the expected time: enough on carpet, still an end if the wheels slip.
-        return self.drive_for(sign * power, sign * power, expected * 3 + 1, until=arrived)
+        return self.drive_for(sign * power, sign * power, expected * 3 + 1, until=arrived, _stop_cm=_stop_cm)
+
+    def creep(self, meters: float) -> str:
+        """The last steps towards something that will be picked up: slow, at most 15 cm, and
+        allowed nearer than the normal stopping distance."""
+        return self.drive_distance(min(meters, 0.15), self.settings.creep_power, _stop_cm=self.settings.creep_stop_cm)
 
     def turn_by(self, degrees: float) -> str:
         """Turn on the spot, positive to the right."""
@@ -217,6 +252,16 @@ class Context:
             return turned * sign >= abs(degrees)
 
         return self.drive_for(sign, -sign, expected * 3 + 1, until=arrived)
+
+    def grip(self, action: str, seconds: float = 20) -> str:
+        """"grab" or "release", until the movement ends. Returns "holding" or "empty"."""
+        self._motors.grip(self, action)
+        end = time.monotonic() + seconds
+        while (state := self._hardware.gripper_state()) == "moving":
+            if time.monotonic() > end:
+                raise RuntimeError(f"the gripper is still moving after {seconds:g} s")
+            self.sleep(0.05)
+        return state
 
     def _heading(self) -> float | None:
         return self._hardware.heading_deg() if has_method(self._hardware, "heading_deg") else None
@@ -254,6 +299,18 @@ class Context:
         """The surest object with that label, or None if it is not in the frame."""
         wanted = " ".join(target.lower().split())
         return next((found for found in self.see(camera) if found["label"] == wanted), None)
+
+    def see_codes(self, camera: str = "front") -> list[dict]:
+        """QR codes in the current frame, the nearest first.
+
+        Each is {"code", "name", "x", "meters"}; name is None if nobody has named that code.
+        """
+        found = self._brain.read_codes(self._hardware.camera_jpeg(camera), camera)
+        self.check()
+        width_at_1m = 2 * math.tan(math.radians(self.settings.camera_fov_deg / 2))
+        codes = [{"code": c["code"], "name": c["name"], "x": c["x"],
+                  "meters": self.settings.qr_size_cm / 100 / (c["size"] * width_at_1m)} for c in found]
+        return sorted(codes, key=lambda c: c["meters"])
 
     def save_photo(self, camera: str = "front") -> str:
         path = self._brain.save_photo(self._hardware.camera_jpeg(camera), camera)
