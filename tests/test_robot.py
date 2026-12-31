@@ -1,13 +1,19 @@
+import math
 import threading
 import time
 
 import pytest
 
-from helpers import FakeBrain, Rig, fast_robot, wait_until
+from helpers import FakeBrain, Rig, fast_robot, settings, wait_until
 from sixbot import registry
+from sixbot.brain.thinker import BrainContext
 from sixbot.brain.vision import sim_camera
+from sixbot.db import Database
+from sixbot.functions.memory import list_abilities
+from sixbot.functions.vision import step_deg
 from sixbot.robot.context import Cancelled, Motors
 from sixbot.robot.hardware import Hardware
+from sixbot.robot.real import RealHardware
 
 FORWARD = ("move", {"direction": "forward", "seconds": 5, "speed": 100})
 
@@ -65,13 +71,82 @@ def test_search_says_when_it_finds_nothing():
 
 
 def test_approach_stops_in_front_of_the_target():
-    rig = Rig(fast_robot(objects={"person": (0.6, 2)}, speed_mps=1.0), camera_brain(), meters_per_second=1.0)
+    rig = Rig(fast_robot(objects={"person": (0.6, 2)}, speed_mps=1.0), camera_brain(), max_speed_mps=1.0)
     assert rig.run(("approach", {"target": "person"})) == [("approach", "done")]
     wait_until(lambda: rig.said == ["Am ajuns lângă o persoană."])
     assert 0.15 < ((rig.hw.x - 0.6) ** 2 + (rig.hw.y - 2) ** 2) ** 0.5 < 0.7
 
 
+def test_the_steps_of_a_search_overlap_and_close_the_circle():
+    assert step_deg(66) == 45 and step_deg(102) == 72
+    for fov in range(20, 180):
+        assert step_deg(fov) <= fov * 0.75 + 1e-9 and (360 / step_deg(fov)) == pytest.approx(round(360 / step_deg(fov)))
+
+
+@pytest.mark.parametrize("bearing", [-50, -40, -25, 25, 40, 50])
+def test_a_wide_camera_still_gives_the_right_angle(bearing):
+    """Also near the edge of the picture, where 102 degrees bend the most."""
+    at = (2 * math.sin(math.radians(bearing)), 2 * math.cos(math.radians(bearing)))
+    rig = Rig(fast_robot(objects={"person": at}, turn_dps=90), camera_brain(), seconds_per_turn_90=1)
+    rig.run(("search_around", {"target": "person"}))
+    assert (rig.hw.heading - bearing + 180) % 360 - 180 == pytest.approx(0, abs=4)
+
+
+def test_full_speed_is_the_allowed_speed():
+    rig = Rig(fast_robot(speed_mps=0.5), max_speed_mps=0.5, turn_speed=0.5)
+    speeds, drive = [], rig.hw.set_motors
+    rig.hw.set_motors = lambda left, right: (speeds.append((left, right)), drive(left, right))
+    rig.run(("move", {"direction": "forward", "seconds": 0.2, "speed": 100}), ("turn", {"direction": "right", "degrees": 20}))
+    assert (1.0, 1.0) in speeds and (0.5, -0.5) in speeds
+
+
+def test_a_timed_distance_uses_the_same_speed():
+    class NoOdometry(Partial):
+        LEFT_OUT = {"odometry_m"}
+
+    rig = Rig(NoOdometry(speed_mps=0.5, objects={}, codes={}), max_speed_mps=0.5)
+    assert rig.run(("move_distance", {"direction": "forward", "meters": 0.5, "speed": 100})) == [("move_distance", "done")]
+    assert rig.hw.y == pytest.approx(0.5, abs=0.1)
+
+
 # ------------------------------------------------------------ it stays safe
+
+@pytest.mark.parametrize("method, action, said", [
+    ("heading_deg", ("turn", {"direction": "left"}), "Nu merg: busola nu răspunde."),
+    ("odometry_m", ("move_distance", {"direction": "forward", "meters": 1}), "Nu merg: nu știu cât s-au învârtit roțile."),
+    ("turn_clearance_cm", ("turn", {"direction": "left"}), "Nu merg: senzorul de distanță nu răspunde.")])
+def test_a_sensor_without_a_reading_means_no_driving(method, action, said):
+    silent = type("Silent", (type(fast_robot()),), {method: lambda self: None})
+    rig = Rig(silent(speed_mps=2, turn_dps=360, objects={}, codes={}))
+    assert rig.run(action, FORWARD) == [(action[0], "blocked"), ("move", "cancelled")]
+    assert (rig.hw.x, rig.hw.y, rig.hw.heading) == (0, 0, 0)
+    wait_until(lambda: rig.said == [said])
+
+
+class WithClearance(type(fast_robot())):
+    clearance = 100.0
+
+    def turn_clearance_cm(self):
+        return self.clearance
+
+
+@pytest.mark.parametrize("clearance, status", [(56, "done"), (55, "blocked"), (30, "blocked")])
+def test_it_turns_only_where_the_corners_fit(clearance, status):
+    rig = Rig(WithClearance(turn_dps=360, objects={}, codes={}))
+    rig.hw.clearance = clearance
+    assert rig.run(("turn", {"direction": "right"})) == [("turn", status)]
+    if status == "blocked":
+        assert rig.hw.heading == 0
+        wait_until(lambda: rig.said == ["Nu am loc să mă întorc."])
+
+
+def test_somebody_who_comes_near_stops_the_turn():
+    rig = Rig(WithClearance(turn_dps=90, objects={}, codes={}), camera_brain())
+    rig.start(("search_around", {}), FORWARD)
+    wait_until(lambda: rig.hw.left)
+    rig.hw.clearance = 40
+    wait_until(lambda: rig.results() == [("search_around", "blocked"), ("move", "cancelled")])
+    assert rig.still
 
 def test_an_obstacle_stops_it_and_drops_the_rest():
     rig = Rig(fast_robot(objects={"box": (0, 1.5)}, speed_mps=1.0))
@@ -215,6 +290,56 @@ def test_a_new_command_replaces_the_old_one():
 
 
 # ------------------------------------------------- hardware written in part
+
+class Partial(type(fast_robot())):
+    """The simulated robot without some methods, as if nobody had written them."""
+
+    LEFT_OUT: set[str] = set()
+
+    def __init_subclass__(cls):
+        for name in cls.LEFT_OUT:
+            setattr(cls, name, getattr(Hardware, name))
+
+
+def test_what_the_real_robot_can_do_today():
+    """Everything written except the gripper and the navigation."""
+    class Today(Partial):
+        LEFT_OUT = {"gripper_move", "gripper_state", "gripper_stop", "explore_room"}
+
+    rig = Rig(Today(objects={}, codes={}))
+    off = {name for name, missing in rig.ex.missing().items() if missing}
+    assert off == {"pick_up", "put_down", "explore"}
+    db = Database(":memory:")
+    db.sync_functions(registry.all_functions())
+    db.set_availability(rig.ex.missing())
+    abilities = list_abilities(BrainContext(db, "ro"))
+    assert "merg înainte" in abilities
+    for name in off:
+        assert registry.all_functions()[name].spoken["ro"] not in abilities
+    assert rig.run(("explore", {})) == [("explore", "rejected")] and rig.still
+
+
+def test_the_real_robot_has_no_gripper_and_no_random_walk():
+    missing = Rig(RealHardware(settings())).ex.missing()
+    assert missing["pick_up"] and missing["put_down"] and "explore_room" in missing["explore"]
+
+
+def test_there_is_no_rear_camera():
+    rig = Rig(brain=camera_brain())
+    assert rig.run(("look", {"camera": "rear"}), FORWARD) == [("look", "rejected"), ("move", "cancelled")]
+    for name in ("look", "take_photo"):
+        assert registry.all_functions()[name].parameters_schema()["properties"]["camera"]["enum"] == ["front"]
+
+
+def test_a_function_that_asks_for_the_rear_camera_says_so(monkeypatch):
+    rig = Rig(brain=camera_brain())
+
+    def peek(ctx):
+        ctx.see("rear")
+
+    with_function(monkeypatch, rig, peek)
+    assert rig.run(("peek", {})) == [("peek", "failed")]
+    wait_until(lambda: rig.said == ["Nu am cameră în spate."])
 
 def test_functions_wait_for_their_hardware():
     class OnlyLights(Hardware):

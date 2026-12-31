@@ -20,18 +20,19 @@ def robot(args) -> None:
 
     settings = get_settings()
     check_exposure(settings.robot_host, settings.token)
-    executor = Executor(_hardware(args.sim), settings, BrainClient(settings), make_speaker(settings.piper_voice))
+    executor = Executor(_hardware(args.sim, settings), settings, BrainClient(settings), make_speaker(settings.piper_voice))
     # Short pings: this is how the robot notices within seconds that the Mac is gone.
     uvicorn.run(create_app(executor, settings), host=settings.robot_host, port=settings.robot_port,
                 ws_ping_interval=2, ws_ping_timeout=3, log_level="warning")
 
 
-def _hardware(sim: bool):
+def _hardware(sim: bool, settings):
     if sim:
         from .robot.sim import SimHardware
-        return SimHardware()
+        return SimHardware(speed_mps=settings.max_speed_mps, fov_deg=settings.camera_fov_deg,
+                           qr_size_cm=settings.qr_size_cm)
     from .robot.real import RealHardware
-    return RealHardware()
+    return RealHardware(settings)
 
 
 def brain(args) -> None:
@@ -85,7 +86,7 @@ def functions(args) -> None:
     from .registry import all_functions
     from .robot.hardware import missing_methods
 
-    hardware = _hardware(args.sim)
+    hardware = _hardware(args.sim, get_settings())
     for f in all_functions().values():
         missing = missing_methods(hardware, f.needs) if f.runs_on == "robot" else []
         print(f"{'waiting' if missing else 'ready':8} {f.name:16} " +

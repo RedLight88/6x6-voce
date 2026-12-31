@@ -17,6 +17,8 @@ from __future__ import annotations
 from typing import Literal
 
 Direction = Literal["forward", "backward"]
+Camera = Literal["front", "rear"]
+CAMERAS: tuple[str, ...] = ("front",)  # the ones the robot really has; everything that offers a camera reads this
 GripperState = Literal["empty", "holding", "moving"]
 
 
@@ -24,54 +26,98 @@ class Hardware:
     # ------------------------------------------------------------- motors
 
     def set_motors(self, left: float, right: float) -> None:
-        """Power for the three left and the three right wheels, -1.0 (back) to 1.0 (forward).
+        """Speed of the left side and of the right side, -1.0 (back) to 1.0 (forward).
+
+        1.0 is `max_speed_mps` from config.py, in metres per second: the hoverboard
+        boards take speeds, not power. Each side has two driven wheels, front and
+        rear; the middle ones roll freely.
 
         Called up to 50 times a second while driving. (0, 0) must stop the wheels
         within about 50 ms. The firmware must also stop them by itself when no
         command arrives for half a second: a crashed Raspberry Pi cannot send a stop.
+        Nothing on the way may repeat the last speed on its own.
         """
         raise NotImplementedError
 
     def motion_block(self) -> str | None:
         """Why driving is not allowed right now, or None when it is.
 
-        Return a short reason for: E-STOP pressed, motors not armed, remote
-        control in manual mode, Arduino not answering.
+        The robot says the reason out loud, so return a few words in its language, for:
+        - E-STOP pressed ("butonul de urgență e apăsat")
+        - hoverboard boards switched off ("plăcile motoarelor sunt stinse"): after an
+          E-STOP they stay off until somebody presses their buttons
+        - a person driving with the PS5 controller ("cineva conduce cu telecomanda")
+        - Arduino not answering ("Arduino nu răspunde")
         """
         raise NotImplementedError
 
     # ------------------------------------------------------------ sensors
 
     def distance_cm(self, direction: Direction) -> float | None:
-        """Free space in that direction, in centimetres (ultrasonic or LiDAR)."""
+        """Free space in that direction, in centimetres, from the ultrasonic sensors and the LiDAR.
+
+        Measured from the outer edge of the robot, not from the sensor: the LiDAR sits
+        well inside it. Return the nearer of the two. The LiDAR sees neither low
+        objects nor a strip of about 11 degrees straight behind; there only the
+        ultrasonic sensors count, so without a valid reading from them return None. (An echo
+        that does not come because nothing is near is free space, not a broken sensor.)
+        """
+        raise NotImplementedError
+
+    def turn_clearance_cm(self) -> float | None:
+        """Optional: from the centre of the robot to the nearest thing around it, in any direction.
+
+        From the LiDAR, moved from its own position to the centre. With it, a turn on the
+        spot needs more than `turn_radius_cm` and None means no turning. Without it, turns
+        are not checked at all. It cannot know about low objects or the strip behind.
+        """
         raise NotImplementedError
 
     def heading_deg(self) -> float | None:
-        """Where the robot faces, 0 to 360, growing clockwise (to the right). From the IMU."""
+        """Where the robot faces, 0 to 360, growing clockwise (to the right). From the BNO055.
+
+        ROS counts the other way: yaw grows to the left. Convert in real.py, and only
+        there: heading = -yaw_in_degrees % 360.
+        """
         raise NotImplementedError
 
     def odometry_m(self) -> tuple[float, float] | None:
-        """Metres rolled by the left and the right side since start. Backward counts down."""
+        """Metres rolled by the left and the right side since start, from the Hall sensors in the motors.
+        Backward counts down."""
         raise NotImplementedError
 
     def battery(self) -> dict | None:
-        """{"volts": 12.9, "amps": 3.1} from the INA226."""
+        """{"volts": 25.6, "amps": 3.1} from the INA226. The 24 V battery is between 20 and 29.2 V."""
         raise NotImplementedError
 
     # ------------------------------------------------------- camera, extras
 
-    def camera_jpeg(self, camera: Literal["front", "rear"]) -> bytes:
-        """One current frame as JPEG. Raise an exception if the camera fails.
+    def camera_jpeg(self, camera: Camera) -> bytes:
+        """One current frame as JPEG. Raise an exception if the camera fails. Asked only for a camera in CAMERAS.
 
         Agree on the size with whoever reads the QR codes: in small pictures they can be read only from very near.
         """
         raise NotImplementedError
 
     def set_lights(self, on: bool) -> None:
+        """Ask the vision module for light, or for no light. Do not switch the LEDs here: that module
+        owns them, and decides by itself if it is dark enough and how strong they may be."""
+        raise NotImplementedError
+
+    # --------------------------------------------------------- navigation
+
+    def explore_room(self, ctx, seconds: float, speed: float) -> None:
+        """Drive around the room for that long. `speed` is a share of the maximum, `ctx` a Context.
+
+        On the real robot this will call the navigation (Nav2). Until then leave it out, and
+        `explore` stays switched off: wandering at random exists only in the simulator.
+        Wait with ctx.sleep, and cancel the navigation goal in a `finally`: "stop" ends
+        ctx.sleep, but knows nothing about a goal that somebody else is driving to.
+        """
         raise NotImplementedError
 
     # ------------------------------------------------------------ gripper
-    # Whatever lifts the object: claw, arm or fork.
+    # The robot has none. Without these three methods pick_up and put_down stay switched off.
 
     def gripper_move(self, action: Literal["grab", "release"]) -> None:
         """Start the whole movement and return at once.

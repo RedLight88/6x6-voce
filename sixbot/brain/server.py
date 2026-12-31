@@ -16,6 +16,7 @@ from ..auth import require_token
 from ..config import Settings
 from ..db import Database, new_id
 from ..registry import ArgumentError, all_functions
+from ..robot.hardware import CAMERAS
 from .llm import LLM, LLMError
 from .robot_link import RobotLink
 from .stt import BadAudio, SpeechToText
@@ -23,7 +24,7 @@ from .thinker import Thinker
 from .vision import QRLink, VisionError, VisionLink
 
 log = logging.getLogger("sixbot.brain")
-Camera = Literal["front", "rear"]
+Camera = Literal[CAMERAS]
 Image = Annotated[UploadFile, File()]
 
 

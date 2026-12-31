@@ -1,13 +1,13 @@
 # 6x6-voce
 
-Comenzi vocale pentru robotul 6x6. Spui „mergi înainte”, „caută în jur” sau „ridică cutia cu scule”, iar robotul o face. Totul rulează local, în Python.
+Comenzi vocale pentru robotul 6x6. Spui „mergi înainte”, „caută în jur” sau „vino la mine”, iar robotul o face. Totul rulează local, în Python.
 
 ```
  RASPBERRY PI (robot, port 8001)               MACBOOK M4 (creier, port 8000)
  microfon + cuvânt de trezire  ─── WAV ─────►  voce → text (Whisper)
                                                text → funcții (LLM local, Ollama)
  execută funcțiile, în siguranță  ◄─ acțiuni ─ baza de date (SQLite)
- motoare, senzori, cameră, prindere ─ cadru ►  recunoaștere video + cititor QR (module separate)
+ motoare, senzori, cameră ─────────── cadru ►  recunoaștere video + cititor QR (module separate)
                                ── evenimente►  ce s-a întâmplat, salvat în baza de date
 ```
 
@@ -24,9 +24,10 @@ LLM-ul nu atinge motoarele. Alege din catalogul de funcții, iar robotul verific
 | „caută în jur”, „caută o persoană” | `search_around` |
 | „vino la mine”, „du-te la scaun” | `approach` |
 | „urmărește-mă” | `follow` |
-| „ridică cutia cu scule”, „lasă-l jos” | `pick_up`, `put_down` |
+| „ridică cutia cu scule”, „lasă-l jos” | `pick_up`, `put_down` – doar în simulare: robotul nu are gripper |
 | „ce vezi”, „fă o poză”, „ai văzut rucsacul?” | `look`, `take_photo`, `last_seen` |
-| „aprinde luminile”, „explorează camera”, „ce poți să faci?” | `lights`, `explore`, `list_abilities` |
+| „explorează camera” | `explore` – doar în simulare, până există navigarea |
+| „aprinde luminile”, „ce poți să faci?” | `lights`, `list_abilities` |
 | **„stop”**, „stai”, „oprește-te” | oprire imediată, fără LLM |
 
 Lista completă, cu limite: [docs/INTEGRARE.md](docs/INTEGRARE.md#catalogul-de-acum).
@@ -194,7 +195,7 @@ Fiecare parte se leagă separat și poate lipsi la început.
 
 | Parte | Unde | Ce se scrie |
 |---|---|---|
-| **Hardware** | Pi, [`sixbot/robot/real.py`](sixbot/robot/real.py) | metodele pentru motoare, senzori, cameră, prindere |
+| **Hardware** | Pi, [`sixbot/robot/real.py`](sixbot/robot/real.py) | metodele pentru motoare, senzori, cameră |
 | **Recunoaștere video** | Mac, `.env` | `SIXBOT_VISION_FUNCTION=modul:functie`, sau un program care trimite la `POST /detections` |
 | **Cititor QR** (Andrei) | Mac, `.env` | `SIXBOT_QR_FUNCTION=modul:functie` |
 
@@ -206,7 +207,7 @@ Funcțiile pornesc singure pe măsură ce hardware-ul e gata. Pe Pi vezi ce lips
 python -m sixbot functions
 ```
 
-Ca să poți spune „ridică cutia cu scule”, legi textul din codul QR de un nume. Pe Mac deschizi `http://localhost:8000/docs`, apeși „Authorize”, pui tokenul și trimiți la `POST /objects`:
+`pick_up` și `put_down` rămân oprite pe robotul real, pentru că nu are gripper. În simulare merg. Ca să poți spune „ridică cutia cu scule”, legi textul din codul QR de un nume. Pe Mac deschizi `http://localhost:8000/docs`, apeși „Authorize”, pui tokenul și trimiți la `POST /objects`:
 
 ```json
 {"code": "BOX-7", "name": "cutia cu scule"}
@@ -222,11 +223,12 @@ Ca să poți spune „ridică cutia cu scule”, legi textul din codul QR de un 
 
 | Încerci | Trebuie |
 |---|---|
-| `mergi înainte` | toate roțile spre față, circa 2 s |
+| `mergi înainte` | cele 4 roți cu motor spre față, circa 2 s (cele din mijloc sunt libere) |
 | `mergi înainte`, cu mâna în fața senzorului | roțile se opresc |
 | `ia-o la dreapta` | roțile din stânga în față, cele din dreapta în spate |
 | `mergi înainte 10 secunde`, apoi `stop` | oprire imediată |
-| butonul roșu în timpul mersului | oprire, iar robotul spune motivul |
+| butonul roșu în timpul mersului | oprire, iar robotul spune motivul; apoi aprinzi plăcile de la butoanele lor |
+| preiei controllerul PS5 în timpul mersului | vocea se oprește, iar robotul spune motivul |
 | oprești serverul de pe Mac în timpul mersului | robotul se oprește singur |
 
 Abia apoi pui robotul pe podea și pornești `python -m sixbot voice` pe Pi. Cuvântul de trezire oprește și el robotul.
@@ -247,6 +249,7 @@ Abia apoi pui robotul pe podea și pornești `python -m sixbot voice` pe Pi. Cuv
 | se trezește singur / nu se trezește | crești / scazi `SIXBOT_WAKE_THRESHOLD` (acum 0,5) |
 | „Recunoașterea video nu răspunde” | modulul video nu trimite rapoarte sau dă eroare; vezi terminalul de pe Mac |
 | „Cititorul de coduri QR nu răspunde” | `SIXBOT_QR_FUNCTION` lipsește sau dă eroare; vezi terminalul de pe Mac |
+| `These settings no longer exist` | în `.env` ai nume vechi (`SIXBOT_MAX_POWER`...); mesajul spune cu ce le înlocuiești |
 | `not one of ...` / `switched off or not available` | funcția așteaptă hardware: `python -m sixbot functions` pe Pi |
 
 După ce schimbi `.env`, repornești serverul. Toate setările, cu explicații: [`sixbot/config.py`](sixbot/config.py).

@@ -169,6 +169,16 @@ def test_says_so_when_no_qr_reader_is_connected(system):
     wait_until(lambda: system.last_action()["status"] == "failed")
 
 
+def test_nobody_is_offered_a_rear_camera(system):
+    reply = system.say("Ce e în spatele tău?")
+    assert reply["say"] == "Nu am cameră în spate." and reply["actions"][0]["status"] == "rejected"
+    system.llm.calls = [("look", {"camera": "rear"})]
+    assert system.say("e cineva la spate?")["say"] == "Nu am cameră în spate."
+    headers = {HEADER: TOKEN}
+    assert httpx.get(system.settings.robot_url + "/camera/rear.jpg", headers=headers).status_code == 404
+    assert system.http.post("/detections", json={"objects": [], "camera": "rear"}).status_code == 422
+
+
 def test_a_stop_overtakes_a_slow_llm(system):
     system.llm.calls, system.llm.delay = [("move", {"direction": "forward", "seconds": 5})], 0.6
     replies = []

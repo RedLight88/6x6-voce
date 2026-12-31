@@ -1,4 +1,7 @@
-"""Picking up objects that carry a QR code."""
+"""Picking up objects that carry a QR code.
+
+Switched off on the real robot: it has no gripper, so the GRIPPER methods do not exist there.
+From the height of its camera it also could not see a code on the floor from `grab_cm`."""
 
 from __future__ import annotations
 
@@ -7,7 +10,7 @@ from typing import Annotated
 from ..db import normalize
 from ..registry import Text, robot_function
 from ..robot.context import Blocked, Context, Failed
-from .vision import STEP_DEG, face
+from .vision import face, full_circle
 
 GRIPPER = ("gripper_move", "gripper_state", "gripper_stop")
 AIM_DEG = 4
@@ -35,10 +38,7 @@ def pick_up(ctx: Context, target: Annotated[str, Text(
 
 
 def _search(ctx: Context, target: str) -> dict | None:
-    for step in range(360 // STEP_DEG):
-        if step:
-            ctx.turn_by(STEP_DEG)
-            ctx.sleep(0.3)  # let the picture settle
+    for _ in full_circle(ctx):
         for found in ctx.see_codes():
             if not target or normalize(target) in (normalize(found["name"] or ""), normalize(found["code"])):
                 return found

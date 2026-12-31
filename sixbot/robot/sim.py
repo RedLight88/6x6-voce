@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import json
 import math
+import random
 import threading
 import time
 
@@ -25,11 +26,13 @@ SIM_MARK = b"sixbot-sim:"
 
 
 class SimHardware(Hardware):
-    def __init__(self, room_m: float = 6.0, speed_mps: float = 0.6, turn_dps: float = 90,
-                 objects: dict[str, tuple[float, float]] | None = None, fov_deg: float = 66,
+    def __init__(self, room_m: float = 6.0, speed_mps: float = 0.5, turn_dps: float = 90,
+                 objects: dict[str, tuple[float, float]] | None = None, fov_deg: float = 102,
                  codes: dict[str, tuple[float, float]] | None = None, qr_size_cm: float = 8):
-        """`objects` and `codes` (things with that QR code on them) are at (x, y) metres from the
-        middle; the robot starts there, facing +y."""
+        """`speed_mps` is what set_motors(1.0) means. `objects` and `codes` (things with that QR code
+        on them) are at (x, y) metres from the middle; the robot starts there, facing +y.
+
+        It has no turn_clearance_cm, so it turns anywhere, like a real robot without that method."""
         self.half = room_m / 2
         self.speed_mps, self.turn_dps, self.fov = speed_mps, turn_dps, fov_deg
         self.objects = dict(objects if objects is not None else {"person": (-1.8, -1.2), "chair": (2.0, 1.0)})
@@ -93,7 +96,7 @@ class SimHardware(Hardware):
             return self.left_m, self.right_m
 
     def battery(self):
-        return {"volts": 12.9, "amps": 0.8 + 6 * (abs(self.left) + abs(self.right)) / 2}
+        return {"volts": 25.6, "amps": 0.8 + 6 * (abs(self.left) + abs(self.right)) / 2}
 
     def camera_jpeg(self, camera):
         with self._lock:
@@ -104,7 +107,8 @@ class SimHardware(Hardware):
                 bearing = math.degrees(math.atan2(ox - self.x, oy - self.y))
                 off = (bearing - facing + 180) % 360 - 180
                 if abs(off) < self.fov / 2:
-                    seen.append({"label": label, "x": round(off / (self.fov / 2), 2)})
+                    seen.append({"label": label, "x": round(math.tan(math.radians(off))
+                                                              / math.tan(math.radians(self.fov / 2)), 2)})
             note = {"objects": seen, "codes": self._visible_codes(facing)}
         comment = SIM_MARK + json.dumps(note).encode()
         return GREY_JPEG[:2] + b"\xff\xfe" + (len(comment) + 2).to_bytes(2, "big") + comment + GREY_JPEG[2:]
@@ -151,3 +155,10 @@ class SimHardware(Hardware):
 
     def set_lights(self, on):
         self.lights = on
+
+    def explore_room(self, ctx, seconds, speed):
+        """Wanders at random. Only here: the real robot waits for the navigation."""
+        end = time.monotonic() + seconds
+        while (left := end - time.monotonic()) > 0:
+            if ctx.drive_for(speed, speed, left) == "obstacle":
+                ctx.turn_by(random.choice((-1, 1)) * random.uniform(60, 150))

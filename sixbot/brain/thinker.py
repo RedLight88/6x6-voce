@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 from ..config import Settings
 from ..db import Database, new_id, normalize
-from ..registry import ArgumentError, all_functions
+from ..registry import ArgumentError, NotAvailable, all_functions
 from ..texts import text
 from .llm import LLM, LLMError, conversation
 from .robot_link import RobotLink
@@ -94,7 +94,8 @@ class Thinker:
         usable = {f["name"] for f in self._db.functions(usable_only=True)}
         tools = [f.tool() for name, f in self._functions.items() if name in usable]
         try:
-            message = self._llm.chat(conversation(self._history, self._situation(state), heard), tools)
+            message = self._llm.chat(conversation(self._history, self._situation(state, usable), heard,
+                                                  gripper="pick_up" in usable), tools)
         except LLMError as error:
             log.error("%s", error)
             return self._text("llm_down"), "error", [], state
@@ -110,11 +111,11 @@ class Thinker:
         return (said, "llm",
                 [{"name": c["function"]["name"], "args": c["function"].get("arguments")} for c in calls], state)
 
-    def _situation(self, state: dict) -> str:
+    def _situation(self, state: dict, usable: set[str]) -> str:
         lines = ["Sensors now: " + (", ".join(f"{k}={v}" for k, v in state.items()) or "robot not reachable")]
         if self._labels:
             lines.append(f"The camera can recognise only: {self._labels}. Use exactly these words as a target.")
-        objects = self._db.objects()
+        objects = self._db.objects() if "pick_up" in usable else []
         if objects:
             lines.append("Objects with a QR code, for pick_up: " + ", ".join(o["name"] for o in objects)
                          + ". Use exactly one of these names as a target")
@@ -152,7 +153,8 @@ class Thinker:
                 action["args"] = function.clean_args(call["args"])
             except ArgumentError as error:
                 action.update(status="rejected", error=str(error))
-                say, refused = self._text("bad_action", name=name), True
+                say = self._text(error.key) if isinstance(error, NotAvailable) else self._text("bad_action", name=name)
+                refused = True
                 continue
             if function.runs_on == "brain":
                 action["result"] = function.handler(BrainContext(self._db, self._language), **action["args"])

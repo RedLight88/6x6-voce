@@ -4,39 +4,50 @@ Move a method out of the comments, write it, restart: the functions that needed
 it switch on. Check with `python -m sixbot functions`. What each method must do
 is described in hardware.py.
 
-Wiring, from the assembly clips:
+How the robot is built:
 
-  Raspberry Pi 5 -- USB (A-B cable) --> Arduino Mega
-  Drivers BTS7960      left:  RPWM D23, LPWM D25, EN D44 (speed), IS A0 (current)
-                       right: RPWM D27, LPWM D29, EN D45 (speed), IS A1 (current)
-  Encoders (A, B)      FL D2 D22   ML D3 D24   RL D18 D26
-                       FR D19 D28  MR D20 D30  RR D21 D32
-  E-STOP               contact 2 on D48 to GND, normally closed: open = pressed
-  Remote control       FlySky FS-iA6B, i-BUS on D17 (RX2); SWA = arm, SWB = manual mode
-  INA226               I2C on the Pi, address 0x40, external shunt
+  Motors        4 hoverboard wheels with the motor inside: front left, front right,
+                rear left, rear right. The two in the middle roll freely.
+  Commands      Raspberry Pi -- USB --> Arduino Mega --> 2 hoverboard boards.
+                The boards take speeds, not power. Distance comes from the motors' Hall sensors.
+  E-STOP        cuts the current of the motors; one contact goes to the Arduino, on D48.
+                Afterwards the boards stay off until somebody presses their buttons.
+  Remote        PS5 controller, Bluetooth to the Pi
+  Battery       24 V (25.6 V nominal, 20 to 29.2 V), measured with an INA226
+  Camera        one, in front: Camera Module 3 Wide, 102 x 67 degrees, 46.5 cm above the
+                floor, level. It sees the floor only from about 80 cm in front of the robot.
+  LiDAR         360 degrees, about 38.5 cm above the floor. Blind to lower objects and to a
+                strip of about 11 degrees straight behind.
+  Ultrasonic    4: two in front, two behind
+  IMU           BNO055
+  Lights        4 LEDs in front, owned by the vision module
+  Size          about 94 cm long, 48 cm wide over the wheels. Turning on the spot, the
+                corners reach about 55 cm from the centre.
+  Gripper       none
 
-The clips do not cover LiDAR, cameras, IMU, ultrasonic sensors or LED strips.
+The Pi runs ROS 2 Jazzy. ROS angles grow to the left, ours to the right: convert here.
 """
 
 from __future__ import annotations
 
+from ..config import Settings
 from .hardware import Hardware
 
 
 class RealHardware(Hardware):
-    def __init__(self):
-        # Open the serial port to the Arduino, the I2C bus and the cameras here.
-        pass
+    def __init__(self, settings: Settings):
+        # set_motors(1.0) means this many metres per second.
+        self.max_speed_mps = settings.max_speed_mps
+        # Open the connections to the motors, the sensors and the camera here.
 
     # def set_motors(self, left, right): ...
     # def motion_block(self): ...
     # def distance_cm(self, direction): ...
-    # def heading_deg(self): ...
-    # def odometry_m(self): ...
-    # def battery(self): ...
+    # def turn_clearance_cm(self): ...       # optional
+    # def heading_deg(self): ...             # optional
+    # def odometry_m(self): ...              # optional
+    # def battery(self): ...                 # optional
     # def camera_jpeg(self, camera): ...
     # def set_lights(self, on): ...
-    # def gripper_move(self, action): ...
-    # def gripper_state(self): ...
-    # def gripper_stop(self): ...
+    # def explore_room(self, ctx, seconds, speed): ...   # when the navigation exists
     # def close(self): ...

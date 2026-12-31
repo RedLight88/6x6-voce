@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
+from dotenv import dotenv_values
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -24,23 +26,25 @@ class Settings(BaseSettings):
     robot_port: int = 8001
 
     # --- robot: safety. The LLM cannot get past these.
-    max_power: float = Field(0.6, gt=0, le=1)     # share of full motor power
-    turn_power: float = Field(0.5, gt=0, le=1)
+    # PROVISIONAL, to be measured on the real robot. The only place that says how fast the robot may go:
+    # set_motors(1.0) means this speed, and distances without odometry are timed with it.
+    max_speed_mps: float = Field(0.5, gt=0)
+    turn_speed: float = Field(0.5, gt=0, le=1)    # share of max_speed_mps for the wheels, when turning on the spot
     stop_cm: float = 40                           # stop when something is closer, in the driving direction
+    turn_radius_cm: float = Field(55, gt=0)       # centre to corners: a turn on the spot needs this much room all around
     allow_blind_driving: bool = False             # True = drive even when a distance sensor gives no reading
     stop_on_link_loss: bool = True                # stop if the Mac disconnects during an action
     motor_timeout_s: float = 0.5                  # motors stop if the running function goes silent this long
 
-    # --- robot: calibration, used when there is no IMU / no encoders
-    seconds_per_turn_90: float = 1.5
-    meters_per_second: float = 0.4                # at max_power
-    camera_fov_deg: float = 66
+    # --- robot: calibration
+    seconds_per_turn_90: float = 1.5              # PROVISIONAL, to be measured at turn_speed; used only without heading_deg
+    camera_fov_deg: float = Field(102, gt=0, lt=180)  # horizontal: Camera Module 3 Wide
 
     # --- robot: picking up. Measure these on the real robot.
     qr_size_cm: float = Field(8, gt=0)            # side of the printed QR code; its size in the picture gives the distance
     grab_cm: float = Field(20, gt=0)              # distance from the camera to the code at which the gripper can close
     creep_stop_cm: float = 8                      # replaces stop_cm for the last slow steps towards the object
-    creep_power: float = Field(0.4, gt=0, le=1)   # share of max_power for those steps
+    creep_speed: float = Field(0.4, gt=0, le=1)   # share of max_speed_mps for those steps
 
     telemetry_every_s: float = 10
     piper_voice: str = ""                         # path of a Piper .onnx voice; empty = print only
@@ -78,8 +82,25 @@ class Settings(BaseSettings):
     max_record_s: float = 8
 
 
+REPLACED = {
+    "SIXBOT_MAX_POWER": "SIXBOT_MAX_SPEED_MPS, in metres per second",
+    "SIXBOT_METERS_PER_SECOND": "SIXBOT_MAX_SPEED_MPS, in metres per second",
+    "SIXBOT_TURN_POWER": "SIXBOT_TURN_SPEED, a share of the maximum speed",
+    "SIXBOT_CREEP_POWER": "SIXBOT_CREEP_SPEED, a share of the maximum speed",
+}
+
+
+def check_replaced(names) -> None:
+    """A speed limit under its old name would be ignored without a word, and the robot would go faster than asked."""
+    old = sorted(REPLACED.keys() & {name.upper() for name in names})
+    if old:
+        raise SystemExit("These settings no longer exist. Change them in .env:\n"
+                         + "\n".join(f"  {name} -> {REPLACED[name]}" for name in old))
+
+
 @lru_cache
 def get_settings() -> Settings:
+    check_replaced([*os.environ, *dotenv_values(".env")])
     return Settings()
 
 

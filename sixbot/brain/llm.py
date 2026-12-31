@@ -8,6 +8,13 @@ import httpx
 
 from ..config import Settings
 
+# Only the rule that fits is sent: a small model that reads about pick_up calls it even when it is not in its list.
+GRIPPER = ("Asked to lift, take, fetch or bring an object: call pick_up at once, not approach. It also drives there by itself.")
+NO_GRIPPER = ("You have no gripper. Asked to lift, take, fetch, bring or put down an object: say that you have no gripper, "
+              "and call no tool.")
+
+# 'camera "rear"' stays although there is none: the call is refused in registry.py and the robot says so.
+# Told here not to look behind, gemma4:e4b stopped looking in front too and invented what it saw.
 SYSTEM = """You are Six, a six-wheeled robot. You talk out loud with the person next to you.
 Rules:
 - When asked to move or do something, call the tools. For several steps, call all the tools in one reply, in order.
@@ -19,17 +26,17 @@ Rules:
   call look (camera "rear" for behind you). Have you seen something before: call last_seen.
   Never say that you see, or do not see, something without calling one of them.
 - Asked to go to an object: call approach at once. It finds the object by itself.
-- Asked to lift, take, fetch or bring an object: call pick_up at once, not approach. It also drives there by itself.
+- {gripper}
 - Only move when the user clearly tells you to.
 - If a command is unclear, ask one short question instead of guessing.
 - If no tool can do what was asked, say that you cannot do it. Never pretend that you did it.
 - Leave out an optional argument the user did not mention."""
 
 
-def conversation(history, situation: str, heard: str) -> list[dict]:
+def conversation(history, situation: str, heard: str, gripper: bool = True) -> list[dict]:
     """The messages for one sentence. What changes every time (the sensors) comes last: the model
     keeps the unchanged beginning in memory, and would otherwise read all the tools again."""
-    messages = [{"role": "system", "content": SYSTEM}]
+    messages = [{"role": "system", "content": SYSTEM.format(gripper=GRIPPER if gripper else NO_GRIPPER)}]
     for exchange in history:
         messages.extend(exchange)
     return [*messages, {"role": "user", "content": f"{heard}\n\n<situation>{situation}</situation>"}]

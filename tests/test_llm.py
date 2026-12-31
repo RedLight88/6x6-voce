@@ -25,6 +25,11 @@ def test_what_changes_comes_last():
     assert first[-1]["content"].startswith("salut") and "front_cm=84" in first[-1]["content"]
 
 
+def test_without_a_gripper_the_model_does_not_read_about_pick_up():
+    with_one, without = (conversation([], "", "ridică cutia", gripper=g)[0]["content"] for g in (True, False))
+    assert "pick_up" in with_one and "pick_up" not in without and "no gripper" in without
+
+
 @pytest.mark.parametrize("response", [httpx.Response(404, text="no such model"), httpx.Response(200, text="?")])
 def test_errors_are_llm_errors(response):
     with pytest.raises(LLMError):

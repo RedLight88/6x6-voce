@@ -17,7 +17,7 @@ from ..robot.context import Context
              "lights on": {"on": True}, "turn on the lights": {"on": True},
              "lights off": {"on": False}, "turn off the lights": {"on": False}})
 def lights(ctx: Context, on: bool = True):
-    ctx.hw.set_lights(on)
+    ctx.hw.set_lights(on)  # a request: the vision module decides if the LEDs really light up
 
 
 @robot_function(

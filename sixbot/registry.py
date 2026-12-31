@@ -18,6 +18,14 @@ class ArgumentError(ValueError):
     """An argument that cannot be made safe by clamping or by a default."""
 
 
+class NotAvailable(ArgumentError):
+    """A choice the robot understands but does not have. `key` names the sentence that says so."""
+
+    def __init__(self, message: str, key: str):
+        super().__init__(message)
+        self.key = key
+
+
 @dataclass(frozen=True)
 class Num:
     """Allowed range of a number. Values outside it are clamped, not refused."""
@@ -34,11 +42,20 @@ class Text:
 
 
 @dataclass(frozen=True)
+class Only:
+    """The choices that exist on this robot. The LLM is told about no others; asked for one, the robot says `key`."""
+
+    offered: tuple[str, ...]
+    key: str
+
+
+@dataclass(frozen=True)
 class Param:
     name: str
     kind: Literal["number", "integer", "boolean", "string"]
     description: str = ""
     choices: tuple[str, ...] = ()
+    only: Only | None = None
     low: float | None = None
     high: float | None = None
     max_length: int = 300
@@ -49,7 +66,7 @@ class Param:
         out: dict[str, Any] = {"type": self.kind}
         notes = [self.description] if self.description else []
         if self.choices:
-            out["enum"] = list(self.choices)
+            out["enum"] = list(self.only.offered if self.only else self.choices)
         if self.low is not None:
             out["minimum"], out["maximum"] = self.low, self.high
             notes.append(f"{self.low:g} to {self.high:g}.")
@@ -88,6 +105,8 @@ class Param:
             # Never guess here: a wrong direction is a robot driving the wrong way.
             if text.lower() not in self.choices:
                 raise ArgumentError(f"{self.name}: {text!r} is not one of {list(self.choices)}")
+            if self.only and text.lower() not in self.only.offered:
+                raise NotAvailable(f"{self.name}: this robot has no {text.lower()!r}", self.only.key)
             return text.lower()
         return text[: self.max_length]
 
@@ -184,7 +203,10 @@ def robot_function(
             phrases=phrases or {},
         )
         for phrase, args in function.phrases.items():
-            function.clean_args(args)  # a typo in a phrase fails at import, not on the robot
+            try:
+                function.clean_args(args)  # a typo in a phrase fails at import, not on the robot
+            except NotAvailable:
+                pass  # kept on purpose: it answers with the sentence that says so
             if not phrase.strip():
                 raise ValueError(f"{name}: empty phrase")
         _functions[name] = function
@@ -203,8 +225,9 @@ def _params(handler: Callable) -> typing.Iterator[Param]:
         common = {"name": name, "required": required, "default": None if required else parameter.default}
         num = next((n for n in notes if isinstance(n, Num)), None)
         text = next((n for n in notes if isinstance(n, Text)), Text())
+        only = next((n for n in notes if isinstance(n, Only)), None)
         if typing.get_origin(hint) is Literal:
-            yield Param(kind="string", choices=typing.get_args(hint), description=text.description, **common)
+            yield Param(kind="string", choices=typing.get_args(hint), only=only, description=text.description, **common)
         elif hint is bool:
             yield Param(kind="boolean", description=text.description, **common)
         elif hint in (int, float):

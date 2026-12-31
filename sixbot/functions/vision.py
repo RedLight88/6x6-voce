@@ -4,14 +4,30 @@ from __future__ import annotations
 
 import math
 import time
-from typing import Annotated, Literal
+from typing import Annotated, Iterator
 
-from ..registry import Num, Text, robot_function
+from ..registry import Num, Only, Text, robot_function
+from ..robot import hardware
 from ..robot.context import Context
 
 Target = Annotated[str, Text("What to look for, as a short noun in English: person, red ball, chair.", 60)]
-Camera = Literal["front", "rear"]
-STEP_DEG = 45  # less than the camera's 66 degree view, so neighbouring frames overlap
+Camera = Annotated[hardware.Camera, Only(hardware.CAMERAS, "no_rear_camera")]
+OVERLAP = 0.25  # neighbouring frames share at least this part, so nothing is cut in half by both edges
+
+
+def step_deg(fov_deg: float) -> float:
+    """How far to turn between two frames, so that whole steps make a full circle."""
+    return 360 / math.ceil(360 / (fov_deg * (1 - OVERLAP)))
+
+
+def full_circle(ctx: Context) -> Iterator[None]:
+    """Turns once around, stopping for every frame."""
+    step = step_deg(ctx.settings.camera_fov_deg)
+    for frame in range(round(360 / step)):
+        if frame:
+            ctx.turn_by(step)
+            ctx.sleep(0.3)  # let the picture settle
+        yield
 
 
 @robot_function(
@@ -37,10 +53,7 @@ def _tell(ctx: Context, labels: list[str]) -> str:
     phrases={"caută în jur": {}, "uită-te în jur": {}, "search around": {}, "look around": {}})
 def search_around(ctx: Context, target: Target = ""):
     labels = []
-    for step in range(360 // STEP_DEG):
-        if step:
-            ctx.turn_by(STEP_DEG)
-            ctx.sleep(0.3)  # let the picture settle
+    for _ in full_circle(ctx):
         if not target:
             labels += [found["label"] for found in ctx.see()]
             continue

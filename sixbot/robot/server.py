@@ -6,7 +6,6 @@ import asyncio
 import logging
 import threading
 from contextlib import asynccontextmanager
-from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Response, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
@@ -14,7 +13,7 @@ from pydantic import BaseModel, Field
 from ..auth import HEADER, require_token, token_matches
 from ..config import Settings
 from .executor import Executor
-from .hardware import has_method, snapshot
+from .hardware import CAMERAS, has_method, snapshot
 
 log = logging.getLogger("sixbot.robot")
 
@@ -74,8 +73,10 @@ def create_app(executor: Executor, settings: Settings) -> FastAPI:
         return {"ok": True}
 
     @app.get("/camera/{camera}.jpg", dependencies=private)
-    def camera(camera: Literal["front", "rear"]):
+    def camera(camera: str):
         """The current frame. The video recognition module reads its pictures here."""
+        if camera not in CAMERAS:
+            raise HTTPException(404, "no such camera, only: " + ", ".join(CAMERAS))
         if not has_method(executor.hardware, "camera_jpeg"):
             raise HTTPException(501, "camera_jpeg is not written yet")
         try:

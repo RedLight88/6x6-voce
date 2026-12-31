@@ -13,7 +13,7 @@ GRAB = ("pick_up", {})
 def rig(codes, names=None, objects=None, **changes):
     hw = fast_robot(codes=codes, objects=objects or {}, speed_mps=1.0, turn_dps=180)
     hw.gripper_s = 0.1
-    return Rig(hw, FakeBrain(names=names), meters_per_second=1.0, seconds_per_turn_90=0.5, **changes)
+    return Rig(hw, FakeBrain(names=names), max_speed_mps=1.0, seconds_per_turn_90=0.5, **changes)
 
 
 # ------------------------------------------------- the link to the reader

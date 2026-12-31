@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import random
-import time
 from typing import Annotated, Literal
 
 from ..registry import Num, robot_function
@@ -84,11 +82,8 @@ def wait(ctx: Context, seconds: Annotated[float, Num(0.1, 60)] = 2):
 
 @robot_function(
     "Wander around the room by itself, avoiding obstacles.",
-    category="motion", moves=True, needs=("distance_cm",), max_seconds=130,
+    category="motion", moves=True, needs=("distance_cm", "explore_room"), max_seconds=130,
     spoken={"ro": "explorez camera", "en": "explore the room"},
     phrases={"explorează": {}, "explorează camera": {}, "plimbă-te": {}, "explore": {}, "explore the room": {}})
 def explore(ctx: Context, seconds: Annotated[float, Num(5, 120)] = 30, speed: Speed = 40):
-    end = time.monotonic() + seconds
-    while (left := end - time.monotonic()) > 0:
-        if ctx.drive_for(speed / 100, speed / 100, left) == "obstacle":
-            ctx.turn_by(random.choice((-1, 1)) * random.uniform(60, 150))
+    ctx.hw.explore_room(ctx, seconds, speed / 100)

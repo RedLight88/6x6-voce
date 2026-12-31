@@ -14,7 +14,7 @@ from typing import Callable
 
 from ..config import Settings
 from ..texts import label_name, text
-from .hardware import Hardware, has_method, snapshot
+from .hardware import CAMERAS, Hardware, has_method, snapshot
 
 log = logging.getLogger("sixbot.robot")
 TICK = 0.02
@@ -176,11 +176,11 @@ class Context:
                   until: Callable[[], bool] | None = None, *, _stop_cm: float | None = None) -> str:
         """Drive for some time. Returns "done", or "obstacle" if something came too close.
 
-        left and right are -1..1 of the allowed maximum power, not of the motors' power.
+        left and right are -1..1 of the allowed speed: max_speed_mps, or turn_speed of it on the spot.
         `until` is asked 50 times a second and ends the drive when it returns True.
         """
-        power = self.settings.turn_power if left * right < 0 else self.settings.max_power
-        left, right = (max(-1.0, min(1.0, side)) * power for side in (left, right))
+        share = self.settings.turn_speed if left * right < 0 else 1.0
+        left, right = (max(-1.0, min(1.0, side)) * share for side in (left, right))
         end = time.monotonic() + seconds
         try:
             while time.monotonic() < end and not (until and until()):
@@ -202,8 +202,10 @@ class Context:
         self._motors.halt(self)
 
     def _way_is_clear(self, left: float, right: float, stop_cm: float) -> bool:
+        if left == right == 0:
+            return True
         if left + right == 0 or left * right < 0:
-            return True  # turning on the spot
+            return self._room_to_turn()
         distance = self._hardware.distance_cm("forward" if left + right > 0 else "backward")
         if distance is None:
             if self.settings.allow_blind_driving:
@@ -211,47 +213,59 @@ class Context:
             raise Blocked(self.text("no_distance"))
         return distance > stop_cm
 
-    def drive_distance(self, meters: float, power: float = 1.0, *, _stop_cm: float | None = None) -> str:
-        """Straight on for a distance (negative = backward). Same results as drive_for."""
+    def _room_to_turn(self) -> bool:
+        """The corners swing out while turning on the spot. Not checked until turn_clearance_cm is written."""
+        if not has_method(self._hardware, "turn_clearance_cm"):
+            return True
+        clearance = self._hardware.turn_clearance_cm()
+        if clearance is None:
+            if self.settings.allow_blind_driving:
+                return True
+            raise Blocked(self.text("no_distance"))
+        return clearance > self.settings.turn_radius_cm
+
+    def drive_distance(self, meters: float, speed: float = 1.0, *, _stop_cm: float | None = None) -> str:
+        """Straight on for a distance (negative = backward), at a share of the allowed speed. Same results as drive_for."""
         sign = 1 if meters > 0 else -1
-        start = self._odometry()
-        expected = abs(meters) / (self.settings.meters_per_second * power)
+        start = self._reading("odometry_m", "no_odometry")
+        expected = abs(meters) / (self.settings.max_speed_mps * speed)
         if start is None:
-            return self.drive_for(sign * power, sign * power, expected, _stop_cm=_stop_cm)
+            return self.drive_for(sign * speed, sign * speed, expected, _stop_cm=_stop_cm)
 
         def arrived() -> bool:
-            now = self._odometry()
-            if now is None:
-                raise Blocked(self.text("action_failed", name="odometry"))
+            now = self._reading("odometry_m", "no_odometry")
             return sum(abs(a - b) for a, b in zip(now, start)) / 2 >= abs(meters)
 
         # Three times the expected time: enough on carpet, still an end if the wheels slip.
-        return self.drive_for(sign * power, sign * power, expected * 3 + 1, until=arrived, _stop_cm=_stop_cm)
+        return self.drive_for(sign * speed, sign * speed, expected * 3 + 1, until=arrived, _stop_cm=_stop_cm)
 
     def creep(self, meters: float) -> str:
         """The last steps towards something that will be picked up: slow, at most 15 cm, and
         allowed nearer than the normal stopping distance."""
-        return self.drive_distance(min(meters, 0.15), self.settings.creep_power, _stop_cm=self.settings.creep_stop_cm)
+        return self.drive_distance(min(meters, 0.15), self.settings.creep_speed, _stop_cm=self.settings.creep_stop_cm)
 
     def turn_by(self, degrees: float) -> str:
-        """Turn on the spot, positive to the right."""
+        """Turn on the spot, positive to the right. Raises Blocked if there is no room."""
         sign = 1 if degrees > 0 else -1
         expected = abs(degrees) / 90 * self.settings.seconds_per_turn_90
-        last = self._heading()
+        last = self._reading("heading_deg", "no_heading")
         if last is None:
-            return self.drive_for(sign, -sign, expected)
+            return self._turn(sign, expected)
         turned = 0.0
 
         def arrived() -> bool:
             nonlocal last, turned
-            now = self._heading()
-            if now is None:
-                raise Blocked(self.text("action_failed", name="heading"))
+            now = self._reading("heading_deg", "no_heading")
             turned += (now - last + 180) % 360 - 180
             last = now
             return turned * sign >= abs(degrees)
 
-        return self.drive_for(sign, -sign, expected * 3 + 1, until=arrived)
+        return self._turn(sign, expected * 3 + 1, arrived)
+
+    def _turn(self, sign: int, seconds: float, until: Callable[[], bool] | None = None) -> str:
+        if self.drive_for(sign, -sign, seconds, until) == "obstacle":
+            raise Blocked(self.text("no_room_to_turn"))
+        return "done"
 
     def grip(self, action: str, seconds: float = 20) -> str:
         """"grab" or "release", until the movement ends. Returns "holding" or "empty"."""
@@ -263,11 +277,14 @@ class Context:
             self.sleep(0.05)
         return state
 
-    def _heading(self) -> float | None:
-        return self._hardware.heading_deg() if has_method(self._hardware, "heading_deg") else None
-
-    def _odometry(self) -> tuple[float, float] | None:
-        return self._hardware.odometry_m() if has_method(self._hardware, "odometry_m") else None
+    def _reading(self, method: str, problem: str):
+        """An optional sensor. None only if it is not written: one that gives no reading stops the robot."""
+        if not has_method(self._hardware, method):
+            return None
+        value = getattr(self._hardware, method)()
+        if value is None:
+            raise Blocked(self.text(problem))
+        return value
 
     def snapshot(self) -> dict:
         """All sensor readings, the way the LLM sees them."""
@@ -286,12 +303,17 @@ class Context:
         self.check()
         self._speak(sentence)
 
+    def _frame(self, camera: str) -> bytes:
+        if camera not in CAMERAS:
+            raise Failed(self.text("no_rear_camera"))
+        return self._hardware.camera_jpeg(camera)
+
     def see(self, camera: str = "front") -> list[dict]:
         """What video recognition finds in the current frame, the surest first.
 
         Each is {"label", "confidence", "x"}, with x from -1 (left edge) to 1 (right edge).
         """
-        objects = self._brain.see(self._hardware.camera_jpeg(camera), camera)
+        objects = self._brain.see(self._frame(camera), camera)
         self.check()
         return objects
 
@@ -305,7 +327,7 @@ class Context:
 
         Each is {"code", "name", "x", "meters"}; name is None if nobody has named that code.
         """
-        found = self._brain.read_codes(self._hardware.camera_jpeg(camera), camera)
+        found = self._brain.read_codes(self._frame(camera), camera)
         self.check()
         width_at_1m = 2 * math.tan(math.radians(self.settings.camera_fov_deg / 2))
         codes = [{"code": c["code"], "name": c["name"], "x": c["x"],
@@ -313,6 +335,6 @@ class Context:
         return sorted(codes, key=lambda c: c["meters"])
 
     def save_photo(self, camera: str = "front") -> str:
-        path = self._brain.save_photo(self._hardware.camera_jpeg(camera), camera)
+        path = self._brain.save_photo(self._frame(camera), camera)
         self.check()
         return path

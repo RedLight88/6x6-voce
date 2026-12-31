@@ -7,7 +7,7 @@ from sixbot.robot.sim import SimHardware
 
 
 def settings(**changes) -> Settings:
-    values = {"max_power": 1.0, "turn_power": 1.0, "meters_per_second": 2.0, "seconds_per_turn_90": 0.25} | changes
+    values = {"max_speed_mps": 2.0, "turn_speed": 1.0, "seconds_per_turn_90": 0.25} | changes
     return Settings(_env_file=None, **values)
 
 

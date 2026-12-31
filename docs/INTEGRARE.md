@@ -2,12 +2,33 @@
 
 | Echipa | Fișierul | Ce scrie |
 |---|---|---|
-| Hardware | [`sixbot/robot/real.py`](../sixbot/robot/real.py) | 11 metode: motoare, senzori, cameră, lumini, prindere |
+| Hardware | [`sixbot/robot/real.py`](../sixbot/robot/real.py) | metodele pentru motoare, senzori, cameră, lumini |
 | Video | propriul modul | o funcție Python sau un `POST /detections` |
 | Andrei | propriul modul | funcția care citește codurile QR |
 | Oricine | [`sixbot/functions/`](../sixbot/functions/) | funcții noi, o singură declarație |
 
 Funcțiile robotului (`move`, `search_around`...) sunt deja scrise peste aceste metode. Nu trebuie refăcute.
+
+## Robotul
+
+| Parte | Cum e |
+|---|---|
+| Motoare | 4 roți de hoverboard cu motorul în ele: față și spate, stânga și dreapta. Cele două din mijloc se învârt liber |
+| Comanda lor | Raspberry Pi → USB → Arduino Mega → 2 plăci de hoverboard, care primesc **viteze**, nu putere |
+| Distanța parcursă | din senzorii Hall ai motoarelor |
+| Baterie | 24 V (25,6 V nominal, între 20 și 29,2 V), măsurată cu INA226 |
+| Telecomandă | controller PS5, prin Bluetooth la Pi |
+| E-STOP | taie curentul motoarelor; un contact merge la Arduino, pe D48. După el, plăcile rămân stinse până apasă cineva butoanele lor |
+| Cameră | una, în față: Camera Module 3 Wide, 102° pe orizontală, 67° pe verticală, la 46,5 cm de sol, dreaptă. **În spate nu e cameră** |
+| LiDAR | 360°, la ≈ 38,5 cm de sol |
+| Ultrasonice, IMU | două în față și două în spate; BNO055 |
+| Lumini | 4 LED-uri în față, comandate de modulul de viziune |
+| Gripper | nu există |
+| Mărime | ≈ 94 × 48 cm; la un viraj pe loc, colțurile ajung la ≈ 55 cm de centru |
+
+Pe Pi rulează ROS 2 Jazzy. Microfonul și difuzorul sunt USB, tot la Pi.
+
+**Ce nu vede:** camera vede podeaua abia de la ≈ 80 cm în fața robotului și fața unui om în picioare de la ≈ 1,7 m. LiDAR-ul nu vede obiectele mai joase decât el, nici o fâșie de ≈ 11° exact în spate.
 
 ## Hardware
 
@@ -15,28 +36,37 @@ Completați clasa `RealHardware`. Descrierea exactă a fiecărei metode e în [`
 
 | Metodă | Întoarce | Fără ea nu merg |
 |---|---|---|
-| `set_motors(left, right)` | – (valori de la −1 la 1) | toate mișcările |
+| `set_motors(left, right)` | – (viteza părții stângi și a părții drepte, de la −1 la 1) | toate mișcările |
 | `motion_block()` | motivul pentru care nu are voie să meargă, sau `None` | toate mișcările |
 | `distance_cm(direction)` | centimetri liberi în `"forward"` / `"backward"` | `move`, `move_distance`, `explore`, `approach`, `follow` |
-| `camera_jpeg(camera)` | un cadru JPEG de la `"front"` / `"rear"` | tot ce ține de video |
-| `set_lights(on)` | – | `lights` |
+| `turn_clearance_cm()` | centimetri de la centrul robotului până la cel mai apropiat lucru din jur | opțional: fără ea virajele pe loc nu sunt verificate |
+| `camera_jpeg(camera)` | un cadru JPEG de la `"front"`, singura din `CAMERAS` | tot ce ține de video |
+| `set_lights(on)` | – (trimite o cerere modulului de viziune, nu aprinde LED-urile) | `lights` |
+| `explore_room(ctx, seconds, speed)` | – (va chema navigarea, Nav2) | `explore` |
 | `gripper_move(action)` | – (`"grab"` prinde și ridică, `"release"` coboară și dă drumul) | `pick_up`, `put_down` |
 | `gripper_state()` | `"moving"`, `"holding"` sau `"empty"` | `pick_up`, `put_down` |
 | `gripper_stop()` | – (îngheață pe loc) | `pick_up`, `put_down` |
-| `heading_deg()` | 0–360, crește spre dreapta | opțional: fără ea virajele sunt cronometrate |
+| `heading_deg()` | 0–360, crește spre dreapta (ROS crește spre stânga: convertiți în `real.py`) | opțional: fără ea virajele sunt cronometrate |
 | `odometry_m()` | metri rulați pe stânga și pe dreapta | opțional: fără ea distanțele sunt cronometrate |
-| `battery()` | `{"volts": 12.9, "amps": 3.1}` | opțional |
+| `battery()` | `{"volts": 25.6, "amps": 3.1}` | opțional |
 
 Le puteți scrie pe rând. O funcție pornește singură când are toate metodele de care are nevoie, iar până atunci LLM-ul nici nu află de ea. Verificați cu `python -m sixbot functions`.
 
-Patru reguli:
+**Viteza.** `set_motors(1, 1)` înseamnă `SIXBOT_MAX_SPEED_MPS`, în metri pe secundă. Acum e 0,5, **provizoriu: trebuie măsurat pe robotul real**. E singurul loc care spune cât de repede are voie robotul; `SIXBOT_TURN_SPEED` și `SIXBOT_CREEP_SPEED` sunt părți din ea.
 
-- **Un senzor fără citire validă întoarce `None`**, nu ultima valoare. La `None`, robotul nu pornește.
-- **`motion_block()` trebuie să știe** de E-STOP (D48), de armare (SWA) și de modul manual al telecomenzii (SWB). Altfel vocea și telecomanda se bat pe motoare.
+**Ce rămâne oprit pe robotul real:** `pick_up` și `put_down`, pentru că nu există gripper (nu scrieți metodele `gripper_...`), și `explore`, până când `explore_room` cheamă navigarea. Plimbarea la întâmplare există doar în simulare. LLM-ul și „ce poți să faci?” nu le pomenesc.
+
+Reguli:
+
+- **Un senzor fără citire validă întoarce `None`**, nu ultima valoare. La `None`, robotul nu merge. Asta e valabil și pentru metodele opționale, odată scrise.
+- **`distance_cm` se măsoară de la marginea robotului**, nu de la senzor: LiDAR-ul e mult în interior. Întoarceți valoarea mai mică dintre ultrasonice și LiDAR.
+- **`motion_block()` trebuie să știe** de E-STOP apăsat, de plăcile stinse, de omul care conduce cu controllerul PS5 și de Arduino care nu răspunde. Altfel vocea și telecomanda se bat pe motoare.
 - **Arduino oprește singur roțile** dacă nu primește nicio comandă 0,5 s. Dacă Raspberry Pi se blochează, nimeni altcineva nu le mai poate opri în afară de butonul roșu.
 - **`gripper_stop()` nu dă drumul obiectului.** Se cheamă la fiecare „stop” și după fiecare funcție, și când nu se mișcă nimic.
 
 ## Ridicarea obiectelor cu cod QR
+
+> **Oprită pe robotul real: nu are gripper.** Codul rămâne și merge în simulare. Chiar și cu gripper, la 20 cm camera nu vede un cod aflat pe podea, pentru că e la 46,5 cm înălțime.
 
 `pick_up` face tot drumul: se rotește până vede codul, se apropie, se aliniază, prinde și ridică. Citirea codului o face Andrei.
 
@@ -69,10 +99,12 @@ Fără `from_corners`, întoarce direct `{"code": "BOX-7", "x": 0.1, "size": 0.0
 |---|---|---|
 | `SIXBOT_QR_SIZE_CM` | latura codului tipărit, fără marginea albă | 8 |
 | `SIXBOT_GRAB_CM` | distanța cameră–cod la care se poate închide prinderea | 20 |
-| `SIXBOT_CAMERA_FOV_DEG` | unghiul orizontal al camerei | 66 |
+| `SIXBOT_CAMERA_FOV_DEG` | unghiul orizontal al camerei | 102 |
 | `SIXBOT_CREEP_STOP_CM` | cât de aproape are voie la final, după senzorul de distanță | 8 |
 
 Distanța se calculează din cât de mare se vede codul, deci **toate codurile trebuie tipărite la aceeași mărime**.
+
+Distanța și virajele presupun o imagine fără distorsiune. O lentilă atât de largă poate avea, mai ales spre margini: comparați pe robotul real și corectați cadrul dacă e nevoie.
 
 **4. Stabiliți cu Andrei rezoluția camerei** și mărimea codului: `pick_up` găsește doar ce poate citi funcția lui.
 
@@ -138,7 +170,7 @@ Ce primiți în `ctx`:
 | | |
 |---|---|
 | `ctx.drive_for(stânga, dreapta, secunde)` | merge; întoarce `"done"` sau `"obstacle"` |
-| `ctx.drive_distance(metri)`, `ctx.turn_by(grade)` | distanță, viraj (plus = dreapta) |
+| `ctx.drive_distance(metri)`, `ctx.turn_by(grade)` | distanță, viraj (plus = dreapta); fără loc de viraj, funcția se oprește |
 | `ctx.see()`, `ctx.detect("person")` | ce vede camera |
 | `ctx.see_codes()` | codurile QR din cadru, cu distanța |
 | `ctx.grip("grab")` | prinde sau dă drumul; întoarce `"holding"` sau `"empty"` |
@@ -155,13 +187,13 @@ Folosiți `ctx.sleep`, niciodată `time.sleep`: altfel funcția nu aude „stop�
 | `move_distance` | `direction`, `meters` 0,1–5, `speed` |
 | `turn` | `direction` left/right, `degrees` 1–360 |
 | `stop`, `wait` | – / `seconds` 0,1–60 |
-| `explore` | `seconds` 5–120, `speed` |
-| `look`, `take_photo` | `camera` front/rear |
+| `explore` (doar în simulare) | `seconds` 5–120, `speed` |
+| `look`, `take_photo` | `camera`: doar front |
 | `search_around` | `target` (opțional) |
 | `approach` | `target` |
 | `follow` | `target`, `seconds` 5–300 |
-| `pick_up` | `target`: numele obiectului (opțional) |
-| `put_down` | – |
+| `pick_up` (doar în simulare) | `target`: numele obiectului (opțional) |
+| `put_down` (doar în simulare) | – |
 | `lights` | `on` |
 | `say`, `report_status` | `sentence` / – |
 | `last_seen`, `list_abilities` | `target` / – (rulează pe Mac, din baza de date) |
@@ -173,13 +205,17 @@ Folosiți `ctx.sleep`, niciodată `time.sleep`: altfel funcția nu aude „stop�
 | „stop”, „stai”, „oprește-te” | roțile și prinderea se opresc fără să aștepte LLM-ul, restul listei se anulează |
 | cuvântul de trezire | la fel |
 | obstacol mai aproape de `SIXBOT_STOP_CM` | se oprește, spune, anulează restul |
-| senzor de distanță fără citire | nu merge |
-| E-STOP, nearmat, mod manual | nu merge, spune motivul |
+| senzor de distanță, busolă sau odometrie fără citire | nu merge |
+| E-STOP, plăci stinse, om la controllerul PS5, Arduino mut | nu merge, spune motivul |
+| prea puțin loc pentru un viraj pe loc | nu se întoarce, spune; doar dacă există `turn_clearance_cm` |
 | Mac-ul sau Wi-Fi-ul dispare în timpul unei acțiuni | se oprește în câteva secunde |
 | funcția se blochează | roțile se opresc după 0,5 s |
 | LLM-ul cere prea mult | numerele se taie la limită; o direcție greșită se refuză |
 
-**La virajele pe loc nu se verifică obstacolele**: senzorii din față și din spate nu văd în lateral.
+**La virajele pe loc nu se verifică nimic până nu există `turn_clearance_cm`.** Robotul se poate întoarce cu colțul într-un perete sau într-un om. După ce există:
+
+- cere mai mult de `SIXBOT_TURN_RADIUS_CM` (55) în jur, la orice unghi, deci lângă un perete sau într-o ușă refuză și corecțiile mici;
+- obiectele mai joase decât LiDAR-ul și fâșia de ≈ 11° din spate rămân nevăzute.
 
 ## Baza de date
 

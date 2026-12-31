@@ -1,7 +1,7 @@
 import pytest
 
 from sixbot.brain.thinker import is_stop
-from sixbot.config import check_exposure
+from sixbot.config import check_exposure, check_replaced
 from sixbot.db import normalize
 from sixbot.registry import ArgumentError, all_functions
 
@@ -42,6 +42,13 @@ def test_a_phrase_belongs_to_one_function():
     ("mergi înainte", False), ("", False), ("go on until I tell you to stop", False)])
 def test_stop_words(sentence, expected):
     assert is_stop(sentence) is expected
+
+
+@pytest.mark.parametrize("old", ["SIXBOT_MAX_POWER", "sixbot_meters_per_second"])
+def test_an_old_speed_limit_is_not_ignored(old):
+    check_replaced(["SIXBOT_MAX_SPEED_MPS", "PATH"])
+    with pytest.raises(SystemExit, match="SIXBOT_MAX_SPEED_MPS"):
+        check_replaced([old])
 
 
 def test_no_open_server_without_a_token():

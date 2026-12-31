@@ -6,10 +6,10 @@ import statistics
 import time
 
 from ..config import get_settings
-from ..registry import ArgumentError, all_functions
+from ..registry import ArgumentError, NotAvailable, all_functions
 from .llm import LLM, LLMError, conversation
 
-STATE = ("Sensors now: front_cm=84, rear_cm=210, battery_volts=12.9. "
+STATE = ("Sensors now: front_cm=84, rear_cm=210, battery_volts=25.6. "
          "Objects with a QR code, for pick_up: cutia cu scule, trusa medicală. Use exactly one of these names as a target")
 CASES = [  # sentence, expected calls ("a|b" = either is fine), arguments that must match
     ("mergi înainte trei secunde", ["move"], {"direction": "forward", "seconds": 3}),
@@ -19,7 +19,7 @@ CASES = [  # sentence, expected calls ("a|b" = either is fine), arguments that m
     ("mergi în față două secunde și apoi ia-o la stânga", ["move", "turn"], {}),
     ("caută o minge roșie prin jur", ["search_around"], {}),
     ("du-te până la scaun", ["approach"], {}),
-    ("e cineva în spatele tău?", ["look"], {"camera": "rear"}),
+    ("e cineva în spatele tău?", ["look"], {"camera": "rear"}),  # refused later: there is no rear camera
     ("ce vezi în fața ta acum?", ["look"], {}),
     ("ai văzut rucsacul meu?", ["last_seen"], {}),
     ("adu-mi te rog trusa medicală de jos", ["pick_up"], {"target": "trusa medicală"}),
@@ -58,6 +58,8 @@ def run(models: list[str], cases: list = CASES) -> dict[str, int]:
             try:
                 cleaned = [functions[c["name"]].clean_args(c.get("arguments")) for c in calls] if ok else []
                 ok = ok and all(cleaned[0].get(k) == v for k, v in wanted.items())
+            except NotAvailable:  # understood correctly; the robot is the one that says it has no such thing
+                ok = all((calls[0].get("arguments") or {}).get(k) == v for k, v in wanted.items())
             except ArgumentError:
                 ok = False
             correct += ok
