@@ -1,6 +1,6 @@
 import pytest
 
-from sixbot.brain.thinker import is_stop
+from sixbot.brain.thinker import is_fetch, is_stop
 from sixbot.config import check_exposure, check_replaced
 from sixbot.db import normalize
 from sixbot.registry import ArgumentError, all_functions
@@ -42,6 +42,14 @@ def test_a_phrase_belongs_to_one_function():
     ("mergi înainte", False), ("", False), ("go on until I tell you to stop", False)])
 def test_stop_words(sentence, expected):
     assert is_stop(sentence) is expected
+
+
+@pytest.mark.parametrize("sentence, expected", [
+    ("Adu-mi trusa medicală!", True), ("Ridică cutia, te rog", True), ("ridică-l", True), ("bring me the ball", True),
+    ("pick the red box up", True), ("ia-o la stânga", False), ("ridică-te", False), ("ridică viteza", False),
+    ("adu-ți aminte de mine", False), ("mergi înainte", False), ("ai văzut cutia ridicată?", False)])
+def test_asking_to_lift_or_bring(sentence, expected):
+    assert is_fetch(sentence) is expected
 
 
 @pytest.mark.parametrize("old", ["SIXBOT_MAX_POWER", "sixbot_meters_per_second"])

@@ -36,7 +36,10 @@ class FakeLLM:
 
 
 class FakeSpeech:
+    delay = 0
+
     def transcribe(self, wav):
+        time.sleep(self.delay)
         return "mergi înainte" if wav[:4] == b"RIFF" else wav.decode()
 
 
@@ -61,7 +64,7 @@ class System:
                                  brain_url=f"http://127.0.0.1:{self.brain_port}", data_dir=tmp_path,
                                  vision_labels="person, chair", telemetry_every_s=0.2)
         self.hw = fast_robot(objects={"person": (-1.5, -1.5)})
-        self.said, self.llm = [], FakeLLM()
+        self.said, self.llm, self.speech = [], FakeLLM(), FakeSpeech()
         self.ex = Executor(self.hw, self.settings, BrainClient(self.settings), self.said.append)
         self.robot = serve(robot_server.create_app(self.ex, self.settings), self.robot_port,
                            ws_ping_interval=0.3, ws_ping_timeout=0.5)
@@ -70,7 +73,7 @@ class System:
     qr = staticmethod(sim_qr)
 
     def start_brain(self):
-        app = brain_server.create_app(self.settings, llm=self.llm, stt=FakeSpeech(), vision_function=sim_camera, qr_function=self.qr)
+        app = brain_server.create_app(self.settings, llm=self.llm, stt=self.speech, vision_function=sim_camera, qr_function=self.qr)
         self.brain = serve(app, self.brain_port)
         self.db = app.state.db
         self.http = httpx.Client(base_url=self.settings.brain_url, headers={HEADER: TOKEN}, timeout=10)
@@ -80,6 +83,11 @@ class System:
     def shut(server):
         server[0].should_exit = True
         server[1].join(8)
+
+    def brain_max_age(self, seconds):
+        self.shut(self.brain)
+        self.settings = self.settings.model_copy(update={"max_command_age_s": seconds})
+        self.start_brain()
 
     def say(self, text):
         return self.http.post("/text", json={"text": text}).json()
@@ -190,6 +198,63 @@ def test_a_stop_overtakes_a_slow_llm(system):
     assert replies[0]["actions"][0]["status"] == "cancelled"
     time.sleep(0.2)
     assert system.hw.y == 0 and system.hw.left == 0
+
+
+@pytest.mark.parametrize("calls, statuses", [
+    ([("move", {"direction": "forward"})], ["rejected"]),
+    ([("lights", {"on": True}), ("turn", {"direction": "left"}), ("lights", {"on": False})], ["queued", "rejected", "cancelled"]),
+    ([("lights", {"on": True})], ["queued"])])
+def test_an_old_command_moves_nothing(system, calls, statuses):
+    system.brain_max_age(0.3)
+    system.llm.calls, system.llm.delay = calls, 0.5
+    reply = system.say("ceva care cere multă gândire")
+    assert [a["status"] for a in reply["actions"]] == statuses
+    assert ("gândit prea mult" in reply["say"]) is ("rejected" in statuses)
+    wait_until(lambda: system.hw.lights is (len(statuses) != 1 or "queued" in statuses))
+    assert (system.hw.y, system.hw.heading) == (0, 0)
+
+
+def test_time_spent_waiting_and_listening_counts_too(system):
+    system.brain_max_age(0.6)
+    system.llm.calls, system.llm.delay = [], 0.5
+    first = threading.Thread(target=system.say, args=("o întrebare lungă",))
+    first.start()
+    time.sleep(0.1)
+    system.llm.calls = [("move", {"direction": "forward"})]
+    assert system.say("mergi vreo două secunde")["actions"][0]["status"] == "rejected"  # 0.4 s in the queue, 0.5 s thinking
+    first.join()
+    system.llm.delay, system.speech.delay = 0, 0.8
+    reply = system.http.post("/voice", files={"audio": "Mergi înainte!".encode()}).json()
+    assert reply["actions"][0]["status"] == "rejected"
+    system.speech.delay = 0
+    assert system.say("mergi înainte")["actions"][0]["status"] == "queued"
+
+
+@pytest.mark.parametrize("sentence", ["adu-mi trusa medicală", "ridică obiectul", "poți să ridici cutia?", "pick it up", "mergi la masă și adu cana"])
+def test_without_a_gripper_it_says_so_at_once(system, sentence):
+    no_gripper(system)
+    system.llm.calls = [("approach", {"target": "chair"})]
+    reply = system.say(sentence)
+    assert (reply["say"], reply["via"], reply["actions"]) == ("Nu am gripper, deci nu pot ridica sau aduce obiecte.", "fixed", [])
+    assert system.llm.seen is None and system.hw.y == 0
+    assert system.say("lasă-l jos")["say"] == reply["say"]
+
+
+def test_a_turn_that_is_switched_off_says_why(system):
+    system.db.set_availability({"turn": ["turn_clearance_cm"]})
+    assert system.say("ia-o la stânga")["say"] == "Nu mă întorc pe loc: încă nu pot măsura cât loc am în jur."
+    # The model still has to hear about it: with no turn in its list it drives forward instead.
+    system.llm.calls = [("turn", {"direction": "right", "degrees": 45}), ("move", {"direction": "forward"})]
+    reply = system.say("rotește-te la dreapta 45 de grade și mergi")
+    assert "turn" in system.llm.tools and "Nu mă întorc" in reply["say"]
+    assert [a["status"] for a in reply["actions"]] == ["rejected", "cancelled"]
+    system.http.patch("/functions/turn", json={"enabled": False}).raise_for_status()
+    system.say("altceva pentru model")
+    assert "turn" not in system.llm.tools and system.hw.y == system.hw.heading == 0
+
+
+def no_gripper(system):
+    system.db.set_availability({name: ["turn_clearance_cm", "gripper_move"] for name in ("pick_up", "put_down")})
 
 
 def test_bad_calls_from_the_llm_move_nothing(system):

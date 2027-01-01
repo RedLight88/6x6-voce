@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 import re
 
 import httpx
 
 from ..config import Settings
+
+log = logging.getLogger("sixbot.brain")
 
 # Only the rule that fits is sent: a small model that reads about pick_up calls it even when it is not in its list.
 GRIPPER = ("Asked to lift, take, fetch or bring an object: call pick_up at once, not approach. It also drives there by itself.")
@@ -46,6 +49,14 @@ class LLMError(Exception):
     pass
 
 
+def _log_times(answer: dict) -> None:
+    """Where the time went. A long "load": Ollama had thrown the model out of memory. A long "prompt": it reads
+    slowly, usually because the model does not fit on the graphics card; `ollama ps` shows how much of it does."""
+    load, prompt, reply = (answer.get(f"{part}_duration", 0) / 1e9 for part in ("load", "prompt_eval", "eval"))
+    log.info("model: load %.1f s, prompt %.1f s (%s tokens), answer %.1f s (%s tokens)",
+             load, prompt, answer.get("prompt_eval_count", "?"), reply, answer.get("eval_count", "?"))
+
+
 class LLM:
     def __init__(self, settings: Settings):
         self.model = settings.llm_model
@@ -60,7 +71,9 @@ class LLM:
             response = self._http.post("/api/chat", json=body)
             if response.status_code >= 400:
                 raise LLMError(f"Ollama: {response.text[:300]}")
-            message = response.json()["message"]
+            answer = response.json()
+            message = answer["message"]
+            _log_times(answer)
             # A model that repeats the block anyway must not have it read out loud.
             message["content"] = re.sub(r"(?s)<situation>.*?(</situation>|$)", "", message.get("content") or "").strip()
             return message

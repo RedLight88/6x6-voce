@@ -20,8 +20,8 @@ LLM-ul nu atinge motoarele. Alege din catalogul de funcții, iar robotul verific
 | Spui | Funcția |
 |---|---|
 | „mergi înainte”, „mergi un metru în spate” | `move`, `move_distance` |
-| „ia-o la stânga”, „rotește-te 45 de grade la dreapta” | `turn` |
-| „caută în jur”, „caută o persoană” | `search_around` |
+| „ia-o la stânga”, „rotește-te 45 de grade la dreapta” | `turn` – pe robotul real, după ce există `turn_clearance_cm` |
+| „caută în jur”, „caută o persoană” | `search_around` – la fel |
 | „vino la mine”, „du-te la scaun” | `approach` |
 | „urmărește-mă” | `follow` |
 | „ridică cutia cu scule”, „lasă-l jos” | `pick_up`, `put_down` – doar în simulare: robotul nu are gripper |
@@ -225,7 +225,7 @@ python -m sixbot functions
 |---|---|
 | `mergi înainte` | cele 4 roți cu motor spre față, circa 2 s (cele din mijloc sunt libere) |
 | `mergi înainte`, cu mâna în fața senzorului | roțile se opresc |
-| `ia-o la dreapta` | roțile din stânga în față, cele din dreapta în spate |
+| `ia-o la dreapta` | roțile din stânga în față, cele din dreapta în spate; fără `turn_clearance_cm`, refuză și spune de ce |
 | `mergi înainte 10 secunde`, apoi `stop` | oprire imediată |
 | butonul roșu în timpul mersului | oprire, iar robotul spune motivul; apoi aprinzi plăcile de la butoanele lor |
 | preiei controllerul PS5 în timpul mersului | vocea se oprește, iar robotul spune motivul |
@@ -242,6 +242,7 @@ Abia apoi pui robotul pe podea și pornești `python -m sixbot voice` pe Pi. Cuv
 | `Refusing to listen on 0.0.0.0 without a token` | pui `SIXBOT_TOKEN` în `.env`, pasul 5 |
 | `wrong or missing X-Sixbot-Token` | tokenul diferă între Mac și Pi |
 | „Nu ajung la robot” | serverul de pe Pi e oprit sau `SIXBOT_ROBOT_URL` e greșit; încearcă IP-ul |
+| „M-am gândit prea mult, așa că nu mă mișc” | au trecut peste 5 s de la comandă; în terminalul de pe Mac vezi pe rândul `model:` cât a durat `load` și `prompt`, iar `ollama ps` arată dacă modelul încape tot pe placa video |
 | „Modelul de limbaj nu răspunde” | pornești Ollama; verifici cu `ollama list` că modelul există |
 | `speech to text is off` | lipsesc pachetele de voce: `.[mac]` pe Mac, `.[stt]` pe Windows |
 | `Heard nobody` | `SIXBOT_SILENCE_RMS` în `.env`, sub valoarea `Loudest` afișată |
@@ -256,5 +257,5 @@ După ce schimbi `.env`, repornești serverul. Toate setările, cu explicații: 
 
 ## Stadiu
 
-Verificat: testele automate și conversația prin ambele servere, cu robotul simulat, pe Windows, cu `gemma4:26b`.
-Neverificat încă: pe Mac M4 (nici modelul implicit `gemma4:e4b`), pe Raspberry Pi, cu microfonul și difuzorul reale, pe robotul fizic.
+Verificat: testele automate și conversația prin ambele servere, cu robotul simulat, pe Windows, cu `gemma4:e4b`.
+Neverificat încă: pe Mac M4, pe Raspberry Pi, cu microfonul și difuzorul reale, pe robotul fizic.

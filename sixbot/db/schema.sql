@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS commands (
     source   TEXT NOT NULL,                  -- voice, text
     heard    TEXT NOT NULL,
     say      TEXT NOT NULL,
-    via      TEXT NOT NULL,                  -- stop, phrase, llm, empty, error
+    via      TEXT NOT NULL,                  -- stop, phrase, fixed, llm, empty, error
     stt_ms   INTEGER,
     ms       INTEGER NOT NULL,
     state    TEXT NOT NULL DEFAULT '{}'      -- sensor snapshot at that moment

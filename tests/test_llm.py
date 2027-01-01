@@ -30,6 +30,14 @@ def test_without_a_gripper_the_model_does_not_read_about_pick_up():
     assert "pick_up" in with_one and "pick_up" not in without and "no gripper" in without
 
 
+def test_the_log_says_where_the_time_went(caplog):
+    answer = {"message": {"content": "Bine."}, "load_duration": 7_100_000_000, "prompt_eval_duration": 34_900_000_000,
+              "prompt_eval_count": 1569, "eval_duration": 600_000_000, "eval_count": 15}
+    with caplog.at_level("INFO", logger="sixbot.brain"):
+        llm(lambda request: httpx.Response(200, json=answer)).chat([], [])
+    assert "load 7.1 s, prompt 34.9 s (1569 tokens), answer 0.6 s (15 tokens)" in caplog.text
+
+
 @pytest.mark.parametrize("response", [httpx.Response(404, text="no such model"), httpx.Response(200, text="?")])
 def test_errors_are_llm_errors(response):
     with pytest.raises(LLMError):

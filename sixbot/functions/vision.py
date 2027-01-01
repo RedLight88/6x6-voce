@@ -48,7 +48,7 @@ def _tell(ctx: Context, labels: list[str]) -> str:
 @robot_function(
     "Turn in a full circle and look around. With a target it stops when it sees it, facing it. "
     "Without a target it tells what is in the room.",
-    category="vision", moves=True, needs=("camera_jpeg",), max_seconds=180,
+    category="vision", moves=True, needs=("camera_jpeg", "turn_clearance_cm"), max_seconds=180,
     spoken={"ro": "caut în jur", "en": "search around"},
     phrases={"caută în jur": {}, "uită-te în jur": {}, "search around": {}, "look around": {}})
 def search_around(ctx: Context, target: Target = ""):

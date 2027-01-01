@@ -126,6 +126,18 @@ class Motors:
         self.stop()
 
 
+def cancel_navigation(hardware: Hardware, speak: Callable[[str], None], emit: Callable[..., None], warning: str) -> None:
+    """Never raises: a stop must go on. But nobody may think the robot stands still while Nav2 still has a goal."""
+    if not has_method(hardware, "cancel_navigation"):
+        return
+    try:
+        hardware.cancel_navigation()
+    except Exception as error:
+        log.exception("the navigation did not take the stop command")
+        emit("navigation_not_stopped", error=f"{type(error).__name__}: {error}")
+        speak(warning)
+
+
 class Sensors:
     """The hardware without what moves, so a function cannot go around the safety checks."""
 
@@ -201,6 +213,9 @@ class Context:
         """Wheels to zero, without ending the run."""
         self._motors.halt(self)
 
+    def cancel_navigation(self) -> None:
+        cancel_navigation(self._hardware, self._speak, self._emit, self.text("navigation_not_stopped"))
+
     def _way_is_clear(self, left: float, right: float, stop_cm: float) -> bool:
         if left == right == 0:
             return True
@@ -214,9 +229,9 @@ class Context:
         return distance > stop_cm
 
     def _room_to_turn(self) -> bool:
-        """The corners swing out while turning on the spot. Not checked until turn_clearance_cm is written."""
+        """The corners swing out while turning on the spot, so no turn without knowing how much room there is."""
         if not has_method(self._hardware, "turn_clearance_cm"):
-            return True
+            raise Blocked(self.text("cannot_turn"))
         clearance = self._hardware.turn_clearance_cm()
         if clearance is None:
             if self.settings.allow_blind_driving:

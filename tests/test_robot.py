@@ -130,7 +130,7 @@ class WithClearance(type(fast_robot())):
         return self.clearance
 
 
-@pytest.mark.parametrize("clearance, status", [(56, "done"), (55, "blocked"), (30, "blocked")])
+@pytest.mark.parametrize("clearance, status", [(61, "done"), (60, "blocked"), (30, "blocked")])
 def test_it_turns_only_where_the_corners_fit(clearance, status):
     rig = Rig(WithClearance(turn_dps=360, objects={}, codes={}))
     rig.hw.clearance = clearance
@@ -324,6 +324,97 @@ def test_the_real_robot_has_no_gripper_and_no_random_walk():
     assert missing["pick_up"] and missing["put_down"] and "explore_room" in missing["explore"]
 
 
+class NoClearance(Partial):
+    LEFT_OUT = {"turn_clearance_cm"}
+
+
+def test_no_turning_while_nobody_measures_the_room_around():
+    rig = Rig(NoClearance(speed_mps=2, turn_dps=360, objects={}, codes={}), camera_brain())
+    assert {name for name, missing in rig.ex.missing().items() if missing} == {"turn", "search_around", "pick_up"}
+    assert rig.run(("turn", {"direction": "left"}), FORWARD) == [("turn", "rejected"), ("move", "cancelled")]
+    assert (rig.hw.y, rig.hw.heading) == (0, 0)
+
+
+@pytest.mark.parametrize("name", ["approach", "follow"])
+@pytest.mark.parametrize("blind", [False, True])
+def test_what_turns_on_the_way_does_not_turn_either(name, blind):
+    hw = NoClearance(speed_mps=2, turn_dps=360, objects={"person": (1.5, 1.5)}, codes={})
+    rig = Rig(hw, camera_brain(), allow_blind_driving=blind)
+    assert rig.run((name, {"target": "person"})) == [(name, "blocked")]
+    assert (rig.hw.y, rig.hw.heading) == (0, 0)
+    wait_until(lambda: rig.said == ["Nu mă întorc pe loc: încă nu pot măsura cât loc am în jur."])
+
+
+# -------------------------------------------------------------- navigation
+
+class WithNavigation(type(fast_robot())):
+    """Like Nav2 behind twist_mux: it has a goal until somebody cancels it."""
+    goal, cancels, fail, slow = True, 0, False, 0
+
+    def explore_room(self, ctx, seconds, speed):
+        self.goal = True
+        ctx.sleep(seconds)
+
+    def cancel_navigation(self):
+        time.sleep(self.slow)
+        if self.fail:
+            raise OSError("no answer from Nav2")
+        self.still_when_cancelled = self.left == self.right == 0
+        self.goal, self.cancels = False, self.cancels + 1
+
+
+def navigating():
+    return Rig(WithNavigation(speed_mps=0.5, objects={}, codes={}))
+
+
+def test_stop_cancels_the_navigation_too():
+    rig = navigating()
+    rig.ex.stop()  # a goal somebody else sent; the voice is doing nothing
+    assert not rig.hw.goal and rig.hw.cancels == 1
+    rig.start(("explore", {"seconds": 60}))
+    wait_until(lambda: rig.hw.goal)
+    rig.ex.stop()
+    assert not rig.hw.goal
+    rig.start(FORWARD)
+    wait_until(lambda: not rig.still)
+    rig.ex.stop()
+    assert rig.hw.still_when_cancelled  # the wheels first
+
+
+def test_stop_inside_a_list_cancels_the_navigation():
+    rig = navigating()
+    assert rig.run(("stop", {})) == [("stop", "done")] and not rig.hw.goal
+
+
+def test_an_ordinary_command_does_not_cancel_the_navigation():
+    rig = navigating()
+    rig.run(("move", {"direction": "forward", "seconds": 0.2}), ("lights", {"on": True}))
+    assert rig.hw.goal and rig.hw.cancels == 0
+
+
+def test_a_navigation_that_does_not_stop_is_said_out_loud():
+    rig = navigating()
+    rig.hw.fail = True
+    rig.start(FORWARD)
+    wait_until(lambda: not rig.still)
+    rig.ex.stop()
+    assert rig.still and "navigation_not_stopped" in rig.kinds()
+    wait_until(lambda: rig.said == ["Atenție: navigarea nu s-a oprit."])
+
+
+def test_a_slow_navigation_does_not_hold_up_the_wheels_or_the_next_command():
+    rig = navigating()
+    rig.start(FORWARD)
+    wait_until(lambda: not rig.still)
+    rig.hw.slow = 1
+    stopping = threading.Thread(target=rig.ex.stop)
+    stopping.start()
+    wait_until(lambda: rig.still, 0.2)
+    rig.start(("lights", {"on": True}))
+    wait_until(lambda: rig.hw.lights, 0.5)
+    stopping.join()
+
+
 def test_there_is_no_rear_camera():
     rig = Rig(brain=camera_brain())
     assert rig.run(("look", {"camera": "rear"}), FORWARD) == [("look", "rejected"), ("move", "cancelled")]
@@ -350,7 +441,7 @@ def test_functions_wait_for_their_hardware():
 
     rig = Rig(OnlyLights())
     missing = rig.ex.missing()
-    assert missing["lights"] == [] and missing["turn"] == ["set_motors", "motion_block"]
+    assert missing["lights"] == [] and missing["turn"] == ["turn_clearance_cm", "set_motors", "motion_block"]
     assert rig.run(("lights", {"on": True})) == [("lights", "done")] and rig.hw.on
     rig.ex.stop()  # works without motors
     rig.start(FORWARD)

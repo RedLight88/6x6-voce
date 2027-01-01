@@ -23,6 +23,7 @@ GREY_JPEG = base64.b64decode(
     "aGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP0"
     "9fb3+Pn6/9oACAEBAAA/ACv/2Q==")
 SIM_MARK = b"sixbot-sim:"
+HALF_LENGTH_CM = 47  # the simulated robot is a point; its distances count as measured from the edge of the real one
 
 
 class SimHardware(Hardware):
@@ -30,9 +31,7 @@ class SimHardware(Hardware):
                  objects: dict[str, tuple[float, float]] | None = None, fov_deg: float = 102,
                  codes: dict[str, tuple[float, float]] | None = None, qr_size_cm: float = 8):
         """`speed_mps` is what set_motors(1.0) means. `objects` and `codes` (things with that QR code
-        on them) are at (x, y) metres from the middle; the robot starts there, facing +y.
-
-        It has no turn_clearance_cm, so it turns anywhere, like a real robot without that method."""
+        on them) are at (x, y) metres from the middle; the robot starts there, facing +y."""
         self.half = room_m / 2
         self.speed_mps, self.turn_dps, self.fov = speed_mps, turn_dps, fov_deg
         self.objects = dict(objects if objects is not None else {"person": (-1.8, -1.2), "chair": (2.0, 1.0)})
@@ -84,6 +83,12 @@ class SimHardware(Hardware):
                 if along > 0 and aside < 0.3:
                     nearest = min(nearest, along)
             return max(0.0, nearest * 100)
+
+    def turn_clearance_cm(self):
+        with self._lock:
+            self._advance()
+            things = [math.hypot(x - self.x, y - self.y) for x, y in [*self.objects.values(), *self.codes.values()]]
+            return HALF_LENGTH_CM + 100 * min(self.half - abs(self.x), self.half - abs(self.y), *things)
 
     def heading_deg(self):
         with self._lock:

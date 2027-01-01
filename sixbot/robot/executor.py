@@ -13,7 +13,7 @@ from typing import Callable
 from ..config import Settings
 from ..registry import ArgumentError, all_functions
 from ..texts import text
-from .context import Blocked, BrainError, Cancelled, Context, Failed, Motors, TimedOut
+from .context import Blocked, BrainError, Cancelled, Context, Failed, Motors, TimedOut, cancel_navigation
 from .hardware import Hardware, missing_methods
 
 log = logging.getLogger("sixbot.robot")
@@ -102,6 +102,9 @@ class Executor:
         self.motors.stop()
         with self._lock:
             self._stop()
+        # Last and outside the lock: if Nav2 is slow to answer, the wheels and the next command do not wait for it.
+        cancel_navigation(self.hardware, self.voice.say, self.events.emit,
+                          text("navigation_not_stopped", self.settings.language))
 
     def _stop(self) -> None:
         run, self._run = self._run, None

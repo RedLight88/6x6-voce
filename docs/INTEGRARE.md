@@ -7,7 +7,7 @@
 | Andrei | propriul modul | funcția care citește codurile QR |
 | Oricine | [`sixbot/functions/`](../sixbot/functions/) | funcții noi, o singură declarație |
 
-Funcțiile robotului (`move`, `search_around`...) sunt deja scrise peste aceste metode. Nu trebuie refăcute.
+Funcțiile robotului (`move`, `search_around`...) sunt deja scrise peste aceste metode. Nu trebuie refăcute: programul de voce le execută. Doar `explore` ajunge la navigare; `go_to_place` va ajunge și ea, dar nu e scrisă încă.
 
 ## Robotul
 
@@ -18,7 +18,7 @@ Funcțiile robotului (`move`, `search_around`...) sunt deja scrise peste aceste 
 | Distanța parcursă | din senzorii Hall ai motoarelor |
 | Baterie | 24 V (25,6 V nominal, între 20 și 29,2 V), măsurată cu INA226 |
 | Telecomandă | controller PS5, prin Bluetooth la Pi |
-| E-STOP | taie curentul motoarelor; un contact merge la Arduino, pe D48. După el, plăcile rămân stinse până apasă cineva butoanele lor |
+| E-STOP | taie curentul motoarelor; un contact merge la Arduino, pe D48, **normal închis**: deschis înseamnă apăsat sau fir rupt. După el, plăcile rămân stinse până apasă cineva butoanele lor |
 | Cameră | una, în față: Camera Module 3 Wide, 102° pe orizontală, 67° pe verticală, la 46,5 cm de sol, dreaptă. **În spate nu e cameră** |
 | LiDAR | 360°, la ≈ 38,5 cm de sol |
 | Ultrasonice, IMU | două în față și două în spate; BNO055 |
@@ -39,10 +39,11 @@ Completați clasa `RealHardware`. Descrierea exactă a fiecărei metode e în [`
 | `set_motors(left, right)` | – (viteza părții stângi și a părții drepte, de la −1 la 1) | toate mișcările |
 | `motion_block()` | motivul pentru care nu are voie să meargă, sau `None` | toate mișcările |
 | `distance_cm(direction)` | centimetri liberi în `"forward"` / `"backward"` | `move`, `move_distance`, `explore`, `approach`, `follow` |
-| `turn_clearance_cm()` | centimetri de la centrul robotului până la cel mai apropiat lucru din jur | opțional: fără ea virajele pe loc nu sunt verificate |
+| `turn_clearance_cm()` | centimetri de la centrul robotului până la cel mai apropiat lucru din jur | `turn`, `search_around` și orice viraj din `approach` și `follow` |
 | `camera_jpeg(camera)` | un cadru JPEG de la `"front"`, singura din `CAMERAS` | tot ce ține de video |
 | `set_lights(on)` | – (trimite o cerere modulului de viziune, nu aprinde LED-urile) | `lights` |
 | `explore_room(ctx, seconds, speed)` | – (va chema navigarea, Nav2) | `explore` |
+| `cancel_navigation()` | – (anulează ținta Nav2 și blochează navigarea până la o comandă nouă) | opțional: fără ea, „stop” nu oprește navigarea |
 | `gripper_move(action)` | – (`"grab"` prinde și ridică, `"release"` coboară și dă drumul) | `pick_up`, `put_down` |
 | `gripper_state()` | `"moving"`, `"holding"` sau `"empty"` | `pick_up`, `put_down` |
 | `gripper_stop()` | – (îngheață pe loc) | `pick_up`, `put_down` |
@@ -52,9 +53,11 @@ Completați clasa `RealHardware`. Descrierea exactă a fiecărei metode e în [`
 
 Le puteți scrie pe rând. O funcție pornește singură când are toate metodele de care are nevoie, iar până atunci LLM-ul nici nu află de ea. Verificați cu `python -m sixbot functions`.
 
-**Viteza.** `set_motors(1, 1)` înseamnă `SIXBOT_MAX_SPEED_MPS`, în metri pe secundă. Acum e 0,5, **provizoriu: trebuie măsurat pe robotul real**. E singurul loc care spune cât de repede are voie robotul; `SIXBOT_TURN_SPEED` și `SIXBOT_CREEP_SPEED` sunt părți din ea.
+**Viteza.** `set_motors(1, 1)` înseamnă `SIXBOT_MAX_SPEED_MPS`, în metri pe secundă. Acum e 0,5, **provizoriu: trebuie măsurat pe robotul real**. E singurul loc care spune cât de repede are voie robotul; `SIXBOT_TURN_SPEED` și `SIXBOT_CREEP_SPEED` sunt părți din ea. Separat, plăcile vor fi limitate la ≈ 1 m/s.
 
-**Ce rămâne oprit pe robotul real:** `pick_up` și `put_down`, pentru că nu există gripper (nu scrieți metodele `gripper_...`), și `explore`, până când `explore_room` cheamă navigarea. Plimbarea la întâmplare există doar în simulare. LLM-ul și „ce poți să faci?” nu le pomenesc.
+**Ce rămâne oprit pe robotul real:** `pick_up` și `put_down`, pentru că nu există gripper (nu scrieți metodele `gripper_...`), și `explore`, până când `explore_room` cheamă navigarea. Plimbarea la întâmplare există doar în simulare. LLM-ul și „ce poți să faci?” nu le pomenesc. La „adu-mi...” sau „ridică...” robotul răspunde mereu că nu are gripper, fără să întrebe LLM-ul.
+
+**Oprite până scrieți `turn_clearance_cm`:** `turn` și `search_around`. `approach` și `follow` merg doar drept înainte: dacă trebuie să se întoarcă, se opresc și spun de ce. LLM-ul încă vede `turn` și `search_around`, iar codul le refuză: fără ele în listă, `gemma4:e4b` pornea înainte la „rotește-te la dreapta”.
 
 Reguli:
 
@@ -62,6 +65,7 @@ Reguli:
 - **`distance_cm` se măsoară de la marginea robotului**, nu de la senzor: LiDAR-ul e mult în interior. Întoarceți valoarea mai mică dintre ultrasonice și LiDAR.
 - **`motion_block()` trebuie să știe** de E-STOP apăsat, de plăcile stinse, de omul care conduce cu controllerul PS5 și de Arduino care nu răspunde. Altfel vocea și telecomanda se bat pe motoare.
 - **Arduino oprește singur roțile** dacă nu primește nicio comandă 0,5 s. Dacă Raspberry Pi se blochează, nimeni altcineva nu le mai poate opri în afară de butonul roșu.
+- **`cancel_navigation()` se cheamă la fiecare „stop”**, după ce roțile au primit oprirea, și când nu navighează nimic. Trebuie să se întoarcă imediat. Dacă dă eroare, robotul spune „Atenție: navigarea nu s-a oprit”. Nu se cheamă când o comandă nouă o înlocuiește pe cea veche: acolo `explore_room` își anulează singură ținta, în `finally`.
 - **`gripper_stop()` nu dă drumul obiectului.** Se cheamă la fiecare „stop” și după fiecare funcție, și când nu se mișcă nimic.
 
 ## Ridicarea obiectelor cu cod QR
@@ -202,19 +206,20 @@ Folosiți `ctx.sleep`, niciodată `time.sleep`: altfel funcția nu aude „stop�
 
 | Situație | Ce se întâmplă |
 |---|---|
-| „stop”, „stai”, „oprește-te” | roțile și prinderea se opresc fără să aștepte LLM-ul, restul listei se anulează |
+| „stop”, „stai”, „oprește-te” | roțile și prinderea se opresc fără să aștepte LLM-ul, restul listei se anulează, ținta navigării la fel (dacă există `cancel_navigation`) |
 | cuvântul de trezire | la fel |
 | obstacol mai aproape de `SIXBOT_STOP_CM` | se oprește, spune, anulează restul |
 | senzor de distanță, busolă sau odometrie fără citire | nu merge |
 | E-STOP, plăci stinse, om la controllerul PS5, Arduino mut | nu merge, spune motivul |
-| prea puțin loc pentru un viraj pe loc | nu se întoarce, spune; doar dacă există `turn_clearance_cm` |
+| prea puțin loc pentru un viraj pe loc, sau `turn_clearance_cm` nu e scrisă | nu se întoarce, spune |
+| comandă de mișcare mai veche de `SIXBOT_MAX_COMMAND_AGE_S` (5 s) când ar trebui să plece spre robot | nu merge, cere să o repeți; timpul se măsoară pe Mac, de când a primit propoziția |
 | Mac-ul sau Wi-Fi-ul dispare în timpul unei acțiuni | se oprește în câteva secunde |
 | funcția se blochează | roțile se opresc după 0,5 s |
 | LLM-ul cere prea mult | numerele se taie la limită; o direcție greșită se refuză |
 
-**La virajele pe loc nu se verifică nimic până nu există `turn_clearance_cm`.** Robotul se poate întoarce cu colțul într-un perete sau într-un om. După ce există:
+**Robotul nu se întoarce pe loc până nu există `turn_clearance_cm`**, ca să nu dea cu colțul într-un perete sau într-un om. După ce există:
 
-- cere mai mult de `SIXBOT_TURN_RADIUS_CM` (55) în jur, la orice unghi, deci lângă un perete sau într-o ușă refuză și corecțiile mici;
+- cere mai mult de `SIXBOT_TURN_RADIUS_CM` (60) în jur, la orice unghi, deci lângă un perete sau într-o ușă refuză și corecțiile mici;
 - obiectele mai joase decât LiDAR-ul și fâșia de ≈ 11° din spate rămân nevăzute.
 
 ## Baza de date

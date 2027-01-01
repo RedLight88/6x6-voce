@@ -18,7 +18,7 @@ AIM_DEG = 4
 
 @robot_function(
     "Pick up an object that has a QR code on it. Finds the code, drives up to it and lifts the object, all by itself.",
-    category="gripper", moves=True, needs=("camera_jpeg", "distance_cm", *GRIPPER), max_seconds=240,
+    category="gripper", moves=True, needs=("camera_jpeg", "distance_cm", "turn_clearance_cm", *GRIPPER), max_seconds=240,
     spoken={"ro": "ridic obiecte cu cod QR", "en": "pick up objects with a QR code"},
     phrases={"ridică obiectul": {}, "ia obiectul": {}, "ridică-l": {}, "pick up the object": {}, "pick it up": {}})
 def pick_up(ctx: Context, target: Annotated[str, Text(

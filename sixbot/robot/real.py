@@ -11,7 +11,7 @@ How the robot is built:
   Commands      Raspberry Pi -- USB --> Arduino Mega --> 2 hoverboard boards.
                 The boards take speeds, not power. Distance comes from the motors' Hall sensors.
   E-STOP        cuts the current of the motors; one contact goes to the Arduino, on D48.
-                Afterwards the boards stay off until somebody presses their buttons.
+                Normally closed: open means pressed, or a broken wire. Afterwards the boards stay off until somebody presses their buttons.
   Remote        PS5 controller, Bluetooth to the Pi
   Battery       24 V (25.6 V nominal, 20 to 29.2 V), measured with an INA226
   Camera        one, in front: Camera Module 3 Wide, 102 x 67 degrees, 46.5 cm above the
@@ -22,7 +22,7 @@ How the robot is built:
   IMU           BNO055
   Lights        4 LEDs in front, owned by the vision module
   Size          about 94 cm long, 48 cm wide over the wheels. Turning on the spot, the
-                corners reach about 55 cm from the centre.
+                corners reach about 55 cm from the centre; it asks for 60.
   Gripper       none
 
 The Pi runs ROS 2 Jazzy. ROS angles grow to the left, ours to the right: convert here.
@@ -43,11 +43,12 @@ class RealHardware(Hardware):
     # def set_motors(self, left, right): ...
     # def motion_block(self): ...
     # def distance_cm(self, direction): ...
-    # def turn_clearance_cm(self): ...       # optional
+    # def turn_clearance_cm(self): ...       # without it: no turn, no search_around
     # def heading_deg(self): ...             # optional
     # def odometry_m(self): ...              # optional
     # def battery(self): ...                 # optional
     # def camera_jpeg(self, camera): ...
     # def set_lights(self, on): ...
     # def explore_room(self, ctx, seconds, speed): ...   # when the navigation exists
+    # def cancel_navigation(self): ...       # optional; called at every "stop"
     # def close(self): ...

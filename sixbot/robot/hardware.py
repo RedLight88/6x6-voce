@@ -65,11 +65,11 @@ class Hardware:
         raise NotImplementedError
 
     def turn_clearance_cm(self) -> float | None:
-        """Optional: from the centre of the robot to the nearest thing around it, in any direction.
+        """From the centre of the robot to the nearest thing around it, in any direction.
 
-        From the LiDAR, moved from its own position to the centre. With it, a turn on the
-        spot needs more than `turn_radius_cm` and None means no turning. Without it, turns
-        are not checked at all. It cannot know about low objects or the strip behind.
+        From the LiDAR, moved from its own position to the centre. A turn on the spot needs
+        more than `turn_radius_cm`, and None means no turning. Until this is written the robot
+        does not turn on the spot at all. It cannot know about low objects or the strip behind.
         """
         raise NotImplementedError
 
@@ -111,8 +111,18 @@ class Hardware:
 
         On the real robot this will call the navigation (Nav2). Until then leave it out, and
         `explore` stays switched off: wandering at random exists only in the simulator.
-        Wait with ctx.sleep, and cancel the navigation goal in a `finally`: "stop" ends
-        ctx.sleep, but knows nothing about a goal that somebody else is driving to.
+        Wait with ctx.sleep, and cancel your own navigation goal in a `finally`: it also covers
+        an error, the time limit and a newer command, where cancel_navigation is not called.
+        """
+        raise NotImplementedError
+
+    def cancel_navigation(self) -> None:
+        """Optional: cancel the navigation goal, whoever sent it, and block the navigation until a new command.
+
+        Called at every "stop", after the wheels were told to stop, also when nothing is navigating.
+        Without it, twist_mux can hand the motors back to the navigation when the voice goes silent.
+        Return at once: do not wait for the answer of Nav2. If it raises, the robot says that the
+        navigation did not stop.
         """
         raise NotImplementedError
 

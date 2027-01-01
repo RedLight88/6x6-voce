@@ -46,7 +46,7 @@ def move_distance(ctx: Context, direction: Literal["forward", "backward"],
 
 @robot_function(
     "Turn on the spot.",
-    category="motion", moves=True, max_seconds=30,
+    category="motion", moves=True, needs=("turn_clearance_cm",), max_seconds=30,
     spoken={"ro": "mă întorc la stânga și la dreapta", "en": "turn left and right"},
     phrases={
         "stânga": {"direction": "left"}, "la stânga": {"direction": "left"},
@@ -70,6 +70,7 @@ def stop(ctx: Context):
     # The brain sends "stop" straight to POST /stop. This runs only when the LLM
     # puts a stop inside a list; the executor then drops what comes after it.
     ctx.halt()
+    ctx.cancel_navigation()
 
 
 @robot_function(

@@ -31,10 +31,11 @@ class Settings(BaseSettings):
     max_speed_mps: float = Field(0.5, gt=0)
     turn_speed: float = Field(0.5, gt=0, le=1)    # share of max_speed_mps for the wheels, when turning on the spot
     stop_cm: float = 40                           # stop when something is closer, in the driving direction
-    turn_radius_cm: float = Field(55, gt=0)       # centre to corners: a turn on the spot needs this much room all around
+    turn_radius_cm: float = Field(60, gt=0)       # centre to corners: a turn on the spot needs this much room all around
     allow_blind_driving: bool = False             # True = drive even when a distance sensor gives no reading
     stop_on_link_loss: bool = True                # stop if the Mac disconnects during an action
     motor_timeout_s: float = 0.5                  # motors stop if the running function goes silent this long
+    max_command_age_s: float = Field(5, gt=0)     # on the Mac: a command that moves the robot is dropped when older than this
 
     # --- robot: calibration
     seconds_per_turn_90: float = 1.5              # PROVISIONAL, to be measured at turn_speed; used only without heading_deg

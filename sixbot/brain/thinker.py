@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
 from collections import deque
@@ -26,6 +27,20 @@ def is_stop(sentence: str) -> bool:
     return 0 < len(words) <= 4 and not STOP_WORDS.isdisjoint(words)
 
 
+# After normalize(). "ia" is not here: "ia-o la stânga" is a turn. Nor are "ridică-te", "ridică viteza", "adu-ți aminte".
+FETCH = re.compile(r"\b(adu|aduci|aduceti|aduca|ridica|ridici|ridicati|bring|fetch|lift|pick (\w+ ){0,3}up)\b"
+                   r"(?! (te|ti|va|viteza|volumul)\b)")
+
+
+def is_fetch(sentence: str) -> bool:
+    """Asks to lift or bring something."""
+    return FETCH.search(normalize(sentence)) is not None
+
+
+# Hardware method that is still missing -> the sentence that says why a function is off.
+WHY_OFF = {"gripper_move": "no_gripper", "turn_clearance_cm": "cannot_turn"}
+
+
 @dataclass
 class BrainContext:
     """What functions with runs_on="brain" get as `ctx`."""
@@ -42,6 +57,7 @@ class Thinker:
         self._language, self._db, self._robot, self._llm = settings.language, db, robot, llm
         self._functions = all_functions()
         self._labels = settings.vision_labels.strip()
+        self._max_age = settings.max_command_age_s
         self._history: deque[list[dict]] = deque(maxlen=settings.history_turns)
         self._one_at_a_time = threading.Lock()
         self._stops = 0  # counts stops, to notice one that came while the LLM was thinking
@@ -64,6 +80,7 @@ class Thinker:
             say, actions = self._check(say, calls)
             if not say:
                 say = self._text("ok" if actions else "no_answer")
+            say = self._drop_if_late(say, actions, time.perf_counter() - started + (stt_ms or 0) / 1000)
             for_robot = [a for a in actions if a["status"] == "queued"]
             if stops != self._stops:
                 for action in for_robot:
@@ -80,19 +97,42 @@ class Thinker:
                 reply["say"] = self._text("robot_down")
             return reply
 
+    def _drop_if_late(self, say: str, actions: list[dict], age_s: float) -> str:
+        """Nobody expects the robot to start long after they spoke. Drops the first move and everything after it.
+
+        Measured with the Mac's clock only, from the moment the sentence arrived, so the two clocks need not agree.
+        """
+        late = False
+        for action in actions if age_s > self._max_age else ():
+            if action["status"] != "queued":
+                continue
+            if late:
+                action["status"] = "cancelled"
+            elif self._functions[action["name"]].moves:
+                late = True
+                action.update(status="rejected", error=f"the command was {age_s:.1f} s old")
+        if late:
+            log.warning("dropped a command that was %.1f s old", age_s)
+        return self._text("too_late") if late else say
+
     # ----------------------------------------------------------- deciding
 
     def _decide(self, heard: str) -> tuple[str, str, list[dict], dict]:
         """Returns (say, via, calls, sensor state)."""
         if not normalize(heard):
             return self._text("not_heard"), "empty", [], {}
+        if is_fetch(heard) and self._why_off("pick_up") == "no_gripper":
+            return self._text("no_gripper"), "fixed", [], {}  # a small model drives to the object instead of saying so
         phrase = self._db.find_phrase(heard)
         if phrase:
             return "", "phrase", [{"name": phrase["function"], "args": phrase["args"]}], {}
 
         state = self._robot.state()
         usable = {f["name"] for f in self._db.functions(usable_only=True)}
-        tools = [f.tool() for name, f in self._functions.items() if name in usable]
+        # Turning stays in the model's list while it is only switched off for lack of turn_clearance_cm, and _check
+        # refuses it. Without a turn in its list, gemma4:e4b drove forward when asked to turn right.
+        offered = usable | {f["name"] for f in self._db.functions() if f["enabled"] and f["missing"] == ["turn_clearance_cm"]}
+        tools = [f.tool() for name, f in self._functions.items() if name in offered]
         try:
             message = self._llm.chat(conversation(self._history, self._situation(state, usable), heard,
                                                   gripper="pick_up" in usable), tools)
@@ -110,6 +150,11 @@ class Thinker:
             self._history.append(exchange)
         return (said, "llm",
                 [{"name": c["function"]["name"], "args": c["function"].get("arguments")} for c in calls], state)
+
+    def _why_off(self, name: str) -> str | None:
+        """The sentence for a function that waits for hardware, if there is a better one than "I can't do that"."""
+        missing = next((f["missing"] for f in self._db.functions() if f["name"] == name), [])
+        return next((key for method, key in WHY_OFF.items() if method in missing), None)
 
     def _situation(self, state: dict, usable: set[str]) -> str:
         lines = ["Sensors now: " + (", ".join(f"{k}={v}" for k, v in state.items()) or "robot not reachable")]
@@ -153,7 +198,8 @@ class Thinker:
                 action["args"] = function.clean_args(call["args"])
             except ArgumentError as error:
                 action.update(status="rejected", error=str(error))
-                say = self._text(error.key) if isinstance(error, NotAvailable) else self._text("bad_action", name=name)
+                key = error.key if isinstance(error, NotAvailable) else self._why_off(name)
+                say = self._text(key) if key else self._text("bad_action", name=name)
                 refused = True
                 continue
             if function.runs_on == "brain":
