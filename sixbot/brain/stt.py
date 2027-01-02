@@ -55,6 +55,10 @@ class SpeechToText:
         def run(samples):
             return mlx_whisper.transcribe(samples, path_or_hf_repo=model, language=self.language,
                                           initial_prompt=self._hint, condition_on_previous_text=False)["text"]
+
+        # mlx_whisper loads the model (and downloads it, 1.6 GB) at the first transcription. Do that now, not while
+        # somebody waits: the first command would be too old by the time it is understood.
+        run(np.zeros(RATE, np.float32))
         return run
 
     def _faster(self, model: str):

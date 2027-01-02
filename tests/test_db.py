@@ -1,5 +1,7 @@
 import time
 
+import pytest
+
 from sixbot.db import Database
 from sixbot.registry import all_functions
 
@@ -15,6 +17,15 @@ def test_phrases_match_however_they_are_written():
     assert db.find_phrase("Mergi ÎNAINTE!")["function"] == "move"
     assert db.find_phrase("mergi inainte")["args"] == {"direction": "forward"}
     assert db.find_phrase("mergi înainte până la ușă") is None
+
+
+@pytest.mark.parametrize("sentence", [
+    "Dă-te puțin mai în spate!", "dă-te puțin în spate", "Dăte puțin mai în spate.", "Date putin mai in spate",
+    "dă-te un pic mai în spate", "dă-te mai în spate", "dă-te mai în spate puțin", "dă-te puțin înapoi",
+    "mergi puțin înapoi", "du-te un pic în spate", "dă puțin înapoi", "puțin mai în spate"])
+def test_back_a_little_does_not_wait_for_the_llm(sentence):
+    phrase = make().find_phrase(sentence)
+    assert (phrase["function"], phrase["args"]) == ("move", {"direction": "backward", "seconds": 1})
 
 
 def test_what_people_change_survives_a_restart(tmp_path):

@@ -1,7 +1,11 @@
+import sys
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
-from sixbot.brain.stt import BadAudio, read_wav
+from helpers import settings
+from sixbot.brain.stt import BadAudio, SpeechToText, read_wav
 from sixbot.voice.listen import FRAME, record, to_wav
 
 QUIET, LOUD = np.zeros(FRAME, np.int16), np.full(FRAME, 8000, np.int16)
@@ -35,3 +39,16 @@ def test_other_audio_is_refused():
     slow[24:28] = (8000).to_bytes(4, "little")
     with pytest.raises(BadAudio):
         read_wav(bytes(slow))
+
+
+def test_on_the_mac_the_model_is_loaded_before_the_first_command(monkeypatch):
+    lengths = []
+
+    def transcribe(samples, **options):
+        lengths.append(len(samples))
+        return {"text": " mergi înainte "}
+
+    monkeypatch.setitem(sys.modules, "mlx_whisper", SimpleNamespace(transcribe=transcribe))
+    speech = SpeechToText(settings(stt_backend="mlx"))
+    assert len(lengths) == 1
+    assert speech.transcribe(to_wav(np.tile(LOUD, 5))) == "mergi înainte" and lengths[1] == 5 * FRAME

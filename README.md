@@ -19,7 +19,7 @@ LLM-ul nu atinge motoarele. Alege din catalogul de funcții, iar robotul verific
 
 | Spui | Funcția |
 |---|---|
-| „mergi înainte”, „mergi un metru în spate” | `move`, `move_distance` |
+| „mergi înainte”, „mergi un metru în spate”, „dă-te puțin mai în spate” | `move`, `move_distance` |
 | „ia-o la stânga”, „rotește-te 45 de grade la dreapta” | `turn` – pe robotul real, după ce există `turn_clearance_cm` |
 | „caută în jur”, „caută o persoană” | `search_around` – la fel |
 | „vino la mine”, „du-te la scaun” | `approach` |

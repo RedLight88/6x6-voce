@@ -10,6 +10,18 @@ from ..robot.context import Blocked, Context
 Speed = Annotated[int, Num(10, 100, "Percent of the allowed speed. Slow is 25, fast is 100.")]
 
 
+# "Move back a little", in every form: a phrase has to match the whole sentence, and gemma4:e4b sometimes only talks
+# about it. "dăte" is there because speech to text may write "dă-te" as one word. One second is about 25 cm
+# while max_speed_mps is 0.5.
+BACK_A_LITTLE = {
+    f"{verb} {how.format(back)}".strip(): {"direction": "backward", "seconds": 1}
+    for verb in ("dă-te", "dăte", "du-te", "mergi", "dă", "")
+    for how in ("puțin mai {}", "puțin {}", "un pic mai {}", "un pic {}", "mai {}",
+                "mai {} puțin", "mai {} un pic", "{} puțin", "{} un pic")
+    for back in ("în spate", "înapoi")
+}
+
+
 def _or_blocked(ctx: Context, outcome: str) -> None:
     if outcome == "obstacle":
         raise Blocked(ctx.text("obstacle"))
@@ -24,6 +36,9 @@ def _or_blocked(ctx: Context, outcome: str) -> None:
         "du-te înainte": {"direction": "forward"}, "înainte": {"direction": "forward"},
         "mergi înapoi": {"direction": "backward"}, "mergi în spate": {"direction": "backward"},
         "dă înapoi": {"direction": "backward"}, "înapoi": {"direction": "backward"},
+        "dă-te înapoi": {"direction": "backward"}, "dăte înapoi": {"direction": "backward"},
+        "dă-te în spate": {"direction": "backward"}, "dăte în spate": {"direction": "backward"},
+        **BACK_A_LITTLE,
         "move forward": {"direction": "forward"}, "go forward": {"direction": "forward"},
         "forward": {"direction": "forward"},
         "move backward": {"direction": "backward"}, "go back": {"direction": "backward"},
